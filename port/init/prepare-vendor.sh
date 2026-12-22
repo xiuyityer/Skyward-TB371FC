@@ -45,3 +45,22 @@ if [ -f "$dest" ]; then
     "$bb" mount -o remount,bind,ro "$dest"
     "$bb" grep -Fq " $dest rootfs ro," /proc/mounts
 fi
+
+# init-launched vendor processes can lose LD_LIBRARY_PATH on transition.
+# Use the installed vendor ABI for vendor programs only, keeping the
+# framework and recovery on their own runtime.
+[ -d /linkerconfig ]
+[ ! -e /linkerconfig/ld.config.txt ]
+"$bb" cat >/linkerconfig/ld.config.txt <<'CONFIG'
+dir.vendor = /vendor/bin/hw
+dir.system = /system/bin
+dir.system = /system_ext/bin
+
+[vendor]
+namespace.default.isolated = false
+namespace.default.search.paths = /skyward/wlan-lib:/vendor/lib64:/apex/com.android.vndk.v30/lib64:/system/lib64:/system_ext/lib64:/mnt/system/system/lib64:/apex/com.android.i18n/lib64
+
+[system]
+namespace.default.isolated = false
+namespace.default.search.paths = /system/lib64:/system_ext/lib64:/vendor/lib64
+CONFIG
