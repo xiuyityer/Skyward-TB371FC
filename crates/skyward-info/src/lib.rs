@@ -573,12 +573,26 @@ fn battery(root: &Path) -> Result<Option<Battery>> {
     dirs.sort();
     let mut first = None;
     let mut plugged = false;
+    let mut high_voltage = false;
     for dir in dirs {
         match read_opt(dir.join("type"))?.as_deref() {
             Some("Battery") => {
                 first.get_or_insert(dir);
             }
-            Some(_) => plugged |= online(&dir)?,
+            Some(_) => {
+                if online(&dir)? {
+                    plugged = true;
+                    // Standard mainline/PMIC supplies report negotiated VBUS in µV
+                    // (QC 2.0/3.0 9V-12V, PD 9V-20V, PPS >= 7.5V).
+                    if fs::read_to_string(dir.join("voltage_now"))
+                        .ok()
+                        .and_then(|s| s.trim().parse::<u64>().ok())
+                        .is_some_and(|uv| uv >= 7_500_000)
+                    {
+                        high_voltage = true;
+                    }
+                }
+            }
             None => {}
         }
     }
@@ -602,7 +616,11 @@ fn battery(root: &Path) -> Result<Option<Battery>> {
         voltage: parse_opt(dir.join("voltage_now"), "voltage_now")?,
         // How quickly the charger charges: 0 normally, then fast, flash,
         // turbo and super, which the stock SystemUI all counts quick.
-        quick: parse_opt::<u8>(root.with_file_name("qcom-battery").join("quick_charge_type"), "quick_charge_type")?.is_some_and(|k| (1..=4).contains(&k)),
+        // Fall back to high-voltage online USB/PD/QC input (>= 7.5V) on kernels
+        // without Xiaomi's qcom-battery sysfs node.
+        quick: parse_opt::<u8>(root.with_file_name("qcom-battery").join("quick_charge_type"), "quick_charge_type")?
+            .is_some_and(|k| (1..=4).contains(&k))
+            || (matches!(charge, Charge::Charging | Charge::Full) && high_voltage),
         plugged,
     }))
 }
@@ -784,6 +802,32 @@ mod tests {
         supply("ucsi-source-psy-soc:qcom,pmic_glink:qcom,ucsi1", &[("online", "0")]);
         supply("wireless", &[("online", "1")]);
         assert!(battery(&supplies).unwrap().expect("a battery").plugged, "on a wireless charger");
+    }
+
+    #[test]
+    fn a_high_voltage_online_supply_counts_as_quick_charging() {
+        let class = tempfile::tempdir().unwrap();
+        let supplies = class.path().join("power_supply");
+        let supply = |name: &str, files: &[(&str, &str)]| {
+            let dir = supplies.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            for (file, value) in files {
+                fs::write(dir.join(file), format!("{value}\n")).unwrap();
+            }
+        };
+        supply("battery", &[("type", "Battery"), ("status", "Charging"), ("capacity", "50"), ("voltage_now", "4150000")]);
+        supply("usb", &[("type", "USB"), ("online", "1"), ("voltage_now", "5000000")]);
+        assert!(!battery(&supplies).unwrap().expect("a battery").quick, "5V USB is not quick");
+
+        supply("usb", &[("type", "USB"), ("online", "1"), ("voltage_now", "9000000")]);
+        assert!(battery(&supplies).unwrap().expect("a battery").quick, "9V QC/PD/PPS is quick");
+
+        supply("usb", &[("type", "USB"), ("online", "0"), ("voltage_now", "9000000")]);
+        assert!(!battery(&supplies).unwrap().expect("a battery").quick, "offline supply is not quick");
+
+        supply("usb", &[("type", "USB"), ("online", "1"), ("voltage_now", "9000000")]);
+        supply("battery", &[("type", "Battery"), ("status", "Not charging"), ("capacity", "95"), ("voltage_now", "4380000")]);
+        assert!(!battery(&supplies).unwrap().expect("a battery").quick, "not charging is not quick");
     }
 
     #[test]
