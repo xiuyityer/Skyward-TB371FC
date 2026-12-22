@@ -2,6 +2,7 @@
 import argparse
 import gzip
 import hashlib
+import re
 from pathlib import Path
 import struct
 
@@ -40,6 +41,19 @@ while True:
     files[name] = ramdisk[i:i+fields[6]]
     i = (i + fields[6] + 3) & ~3
 
+# Context files and compiled policy must originate from the same ROM.
+inputs = ["plat_sepolicy", "system_ext_sepolicy", "product_sepolicy", "plat_pub_versioned",
+          "30.0", "30.0.compat", "vendor_sepolicy"]
+sources = [root/'c17-cil'/(name+'.cil') for name in inputs] + [root/'sepolicy/skyward-recovery.cil']
+types = set()
+for source in sources:
+    types.update(re.findall(rb'^\s*\(type\s+(\w+)\)', source.read_bytes(), re.M))
+for name, content in files.items():
+    if name.endswith('_contexts'):
+        missing = set(re.findall(rb'u:object_r:(\w+):', content)) - types
+        require(not missing, f'{name}: undeclared SELinux labels {sorted(missing)}')
+
+require(b"--root_seclabel" not in files["system/etc/init/adbd.rc"], "adbd root label override")
 require(files['skyward/init-stage0.sh'] == (root/'init/init-stage0.sh').read_bytes(), 'unexpected stage0')
 require(files['sepolicy'] == (root/'out/skyward-recovery.sepolicy').read_bytes(), 'unexpected policy')
 props = files['prop.default'].decode().splitlines()

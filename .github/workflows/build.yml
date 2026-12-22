@@ -9,6 +9,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 port/tests/check-init.py
       - run: bash -n port/diag/build.sh
+      - run: bash -n port/diag/policy.sh
+      - run: cargo test --locked -p skyward-ui --lib settings::tests
       - run: cargo test --locked -p skyward-net --lib github::tests
       - run: cargo test --locked -p skyward-install --lib upgrade::tests
       - run: cargo check --locked -p skyward-install --example check_tb371fc

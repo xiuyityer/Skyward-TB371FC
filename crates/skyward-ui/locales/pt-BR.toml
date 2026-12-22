@@ -659,7 +659,7 @@ general = "Geral"
 file_transfer = "Transferência de arquivos"
 file_transfer_note = "Quando ativada, um computador pode gerenciar os arquivos do armazenamento interno, depois que ele for descriptografado."
 adb = "Depuração adb"
-adb_note = "Quando ativada, um computador obtém pelo adb um shell de root neste telefone, sem o bloqueio de tela. O adb sideload funciona mesmo com ela desativada."
+adb_note = "Ative o ADB apenas nesta sessão. A conexão requer autorização. O ADB sideload continua disponível."
 debugging = "Depuração"
 about = "Sobre"
 

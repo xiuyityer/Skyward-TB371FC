@@ -132,7 +132,7 @@ DIRS = [
 ]
 
 ADBD_RC = """\
-service adbd /system/adbd/bin/adbd --root_seclabel=u:r:su:s0 --tim_seclabel=u:r:adbd_tradeinmode:s0
+service adbd /system/adbd/bin/adbd
     class core
     socket adbd seqpacket 660 system system
     disabled

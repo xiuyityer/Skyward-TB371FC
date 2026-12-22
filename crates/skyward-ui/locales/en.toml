@@ -745,7 +745,7 @@ general = "General"
 file_transfer = "File transfer"
 file_transfer_note = "When on, a computer can manage the files in internal storage, once it is decrypted."
 adb = "adb debugging"
-adb_note = "When on, a computer gets a root shell on this phone over adb, without the screen lock. adb sideload works either way."
+adb_note = "Enable ADB for this session only. Connections require authorization. ADB sideload is available even when off."
 debugging = "Debugging"
 about = "About"
 

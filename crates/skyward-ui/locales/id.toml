@@ -649,7 +649,7 @@ general = "Umum"
 file_transfer = "Transfer file"
 file_transfer_note = "Jika aktif, komputer dapat mengelola file di penyimpanan internal setelah penyimpanan itu didekripsi."
 adb = "Proses debug adb"
-adb_note = "Jika aktif, komputer mendapat shell root di ponsel ini melalui adb tanpa kunci layar. adb sideload tetap berfungsi saat nonaktif."
+adb_note = "Aktifkan ADB untuk sesi ini saja. Koneksi memerlukan otorisasi. ADB sideload tetap tersedia."
 debugging = "Proses debug"
 about = "Tentang"
 

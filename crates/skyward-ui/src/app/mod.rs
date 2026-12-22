@@ -523,7 +523,7 @@ pub enum Effect {
     Screenshot { storage: bool },
     /// Offer internal storage to a computer over USB, or stop.
     FileTransfer(bool),
-    /// Give a computer connected over USB a root shell over adb, or stop.
+    /// Change ADB availability for the current session.
     Adb(bool),
     /// Start receiving a package over USB.
     Sideload,

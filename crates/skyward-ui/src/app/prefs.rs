@@ -18,7 +18,7 @@ pub enum Switch {
     Vibrate,
     /// Offer internal storage to a computer over USB.
     FileTransfer,
-    /// Give a computer a root shell over adb.
+    /// Change ADB availability for the current session.
     Adb,
     /// Compress a backup.
     Compress,

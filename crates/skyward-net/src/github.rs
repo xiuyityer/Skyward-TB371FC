@@ -93,12 +93,9 @@ pub fn newest(answer: &str, codename: &str, running: &str) -> Result<Newest> {
     if codename == "tb371fc" {
         // The old port published a source-only v0.6.2 ahead of upstream.
         // Never treat a source release as an installable port update.
-        const PORT_BUILD: u32 = 23;
+        const PORT_BUILD: u32 = 28;
         let revision = newest.build.as_str().strip_prefix("tb371fc.").and_then(|r| r.parse::<u32>().ok());
         newer = build.is_some() && (newer || (newest.cmp_precedence(&this).is_eq() && revision.is_some_and(|r| r > PORT_BUILD)));
-        if build.is_none() && tag == "v0.6.2" && running == "0.6.1" {
-            return Ok(Newest { version: running.to_owned(), newer: false, build });
-        }
     }
     Ok(Newest { version: version.to_string(), newer, build })
 }
@@ -170,7 +167,7 @@ mod tests {
             "digest":format!("sha256:{}", "ab".repeat(32))
         }]);
         let answer = release.to_string();
-        for (tag, expected) in [("0.6.1+tb371fc.23", false), ("0.6.1+tb371fc.24", true), ("0.6.0+tb371fc.99", false)] {
+        for (tag, expected) in [("0.6.1+tb371fc.28", false), ("0.6.1+tb371fc.29", true), ("0.6.0+tb371fc.99", false)] {
             assert_eq!(newest(&answer.replace("0.6.3", tag), "tb371fc", "0.6.1").unwrap().newer, expected);
         }
         let update = newest(&answer, "tb371fc", "0.6.2").unwrap();

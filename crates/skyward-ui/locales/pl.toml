@@ -664,7 +664,7 @@ general = "Ogólne"
 file_transfer = "Przesyłanie plików"
 file_transfer_note = "Gdy włączone, komputer może zarządzać plikami w pamięci wewnętrznej, o ile jest ona odszyfrowana."
 adb = "Debugowanie adb"
-adb_note = "Gdy włączone, komputer uzyskuje przez adb powłokę roota na tym telefonie bez blokady ekranu. adb sideload działa także, gdy jest wyłączone."
+adb_note = "Włącz ADB tylko na czas tej sesji. Połączenie wymaga autoryzacji. ADB sideload nadal działa."
 debugging = "Debugowanie"
 about = "Informacje"
 

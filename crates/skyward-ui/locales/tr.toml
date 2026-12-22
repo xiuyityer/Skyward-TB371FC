@@ -654,7 +654,7 @@ general = "Genel"
 file_transfer = "Dosya aktarımı"
 file_transfer_note = "Açıkken, şifresi çözüldükten sonra dahili depolamadaki dosyalar bilgisayardan yönetilebilir."
 adb = "adb hata ayıklaması"
-adb_note = "Açıkken, bilgisayar ekran kilidi olmadan adb üzerinden bu telefonda root kabuğu alır. adb sideload kapalıyken de çalışır."
+adb_note = "ADB yalnızca bu oturumda açılır. Bağlantı için yetki gerekir. ADB sideload kapalıyken de kullanılabilir."
 debugging = "Hata ayıklama"
 about = "Hakkında"
 

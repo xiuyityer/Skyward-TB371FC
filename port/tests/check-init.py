@@ -24,3 +24,14 @@ if not re.search(r'^on fs\n(?:[ \t].*\n)*?    start servicemanager$', main, re.M
     raise SystemExit('Start servicemanager before recovery queries VINTF')
 if re.search(r'^    setprop sys\.usb\.config ', main, re.M):
     raise SystemExit('Leave USB function selection to Skyward settings')
+
+# Keep the ColorOS vendor property labels registered without granting init mac_admin.
+policy = (root / 'sepolicy/skyward-recovery.cil').read_text()
+for family in ('market', 'display', 'perf'):
+    t = f'vendor_c17_{family}_prop'
+    if f'(type {t})' not in policy or f'(roletype object_r {t})' not in policy:
+        raise SystemExit(f'missing ColorOS property label {t}')
+if '--root_seclabel' in (root / 'scripts/build-base-ramdisk.py').read_text():
+    raise SystemExit('do not request a root ADB label')
+if 'diag/observe.sh' in (root / 'diag/build.sh').read_text():
+    raise SystemExit('the standard image must not inject a USB console')

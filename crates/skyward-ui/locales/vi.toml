@@ -654,7 +654,7 @@ general = "Chung"
 file_transfer = "Truyền tệp"
 file_transfer_note = "Khi bật, máy tính có thể quản lý các tệp trong bộ nhớ trong sau khi bộ nhớ được giải mã."
 adb = "Gỡ lỗi adb"
-adb_note = "Khi bật, máy tính có được shell root trên điện thoại này qua adb mà không cần khóa màn hình. adb sideload vẫn hoạt động khi tắt."
+adb_note = "Chỉ bật ADB trong phiên này. Kết nối cần được cấp quyền. Bạn vẫn có thể dùng ADB sideload khi tắt."
 debugging = "Gỡ lỗi"
 about = "Giới thiệu"
 
