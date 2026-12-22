@@ -12,9 +12,12 @@ log() {
 }
 
 cmdline="$("$bb" cat /proc/cmdline 2>/dev/null || true)"
-skip_adsp=0
+# Recovery 不需要 ADSP/SLPI/CDSP 音频与传感器子系统，默认跳过以大幅缩短冷启动耗时；
+# 需要时可通过内核参数 skyward.load_adsp=1 启用。
+skip_adsp=1
 load_venus=0
 case " $cmdline " in
+    *" skyward.load_adsp=1 "*) skip_adsp=0 ;;
     *" skyward.skip_adsp=1 "*) skip_adsp=1 ;;
 esac
 case " $cmdline " in
@@ -23,22 +26,14 @@ esac
 
 log "starting ACK 6.18.65 hardware bringup for Skyward recovery"
 
-# 1. QCA6390 WLAN + BT（固件位于 initramfs /lib/firmware/ath11k/QCA6390/hw2.0/）
-if [ -r /lib/modules/wlan/modules.load ]; then
-    while read -r m; do
-        [ -n "$m" ] || continue
-        "$bb" insmod "/lib/modules/wlan/$m" 2>/dev/kmsg || log "WARN insmod wlan/$m"
-    done < /lib/modules/wlan/modules.load
-fi
-
-# 2. 双 KTZ8866 背光 (panel0-backlight, max=255)、NT36523 面板/触控、MM8013 电量计、RTC
+# 1. 优先加载显示、双 KTZ8866 背光、NT36523 面板/触控、MM8013 电量计、RTC，尽早点亮屏幕
 for m in tb371fc-ktz8866.ko panel-novatek-nt36523.ko nt36523_ts.ko mm8013.ko rtc-pm8xxx.ko; do
     if [ -r "/lib/modules/$m" ]; then
         "$bb" insmod "/lib/modules/$m" 2>/dev/kmsg || log "WARN insmod $m"
     fi
 done
 
-# 3. PM8150B 充电、ADC5、Type-C、PS5169、CTN730
+# 2. PM8150B 充电（QC2/3）、SMB1396 PPS、ADC5、Type-C、PS5169、CTN730
 if [ -r /lib/modules/pm8150b/modules.load ]; then
     while read -r m; do
         [ -n "$m" ] || continue
@@ -49,7 +44,15 @@ if [ -r /lib/modules/pm8150b/tb371fc_smb1396_pps.ko ]; then
     "$bb" insmod /lib/modules/pm8150b/tb371fc_smb1396_pps.ko 2>/dev/kmsg || log "WARN insmod tb371fc_smb1396_pps.ko"
 fi
 
-# 4. ADSP/SLPI（默认加载以保持与 boot_a 一致的子系统状态；可用 skyward.skip_adsp=1 跳过）
+# 3. QCA6390 WLAN（驱动加载后固件由内核异步初始化，Skyward wlan 线程会自行等待 wlan0，不在此阻塞）
+if [ -r /lib/modules/wlan/modules.load ]; then
+    while read -r m; do
+        [ -n "$m" ] || continue
+        "$bb" insmod "/lib/modules/wlan/$m" 2>/dev/kmsg || log "WARN insmod wlan/$m"
+    done < /lib/modules/wlan/modules.load
+fi
+
+# 4. ADSP/SLPI（默认跳过，按需通过 skyward.load_adsp=1 加载）
 if [ "$skip_adsp" = "0" ] && [ -r /lib/modules/adsp/modules.load ]; then
     while read -r m; do
         [ -n "$m" ] || continue
@@ -65,46 +68,25 @@ if [ "$load_venus" = "1" ] && [ -r /lib/modules/venus/modules.load ]; then
     done < /lib/modules/venus/modules.load
 fi
 
-# 6. 可选外围模块（overlay / SD 卡 / 温控 / 带宽监控）
-for m in overlay.ko sdhci-msm.ko thermal-generic-adc.ko icc-bwmon.ko; do
+# 6. 可选外围模块（仅加载 recovery 所需的温控/SD 卡）
+for m in sdhci-msm.ko thermal-generic-adc.ko; do
     if [ -r "/lib/modules/$m" ]; then
         "$bb" insmod "/lib/modules/$m" 2>/dev/kmsg || log "WARN insmod $m"
     fi
 done
 
-# 7. 等待 phy0、/dev/dri/card0 与已启动的 remoteproc 就绪（最长 8 秒）
-wrem=80
+# 7. 仅等待 /dev/dri/card0 就绪（最长 5 秒），不再阻塞等待 phy0 或 remoteproc
+wrem=50
 while [ "$wrem" -gt 0 ]; do
-    phy_ok=0
-    dri_ok=0
-    rp_ok=1
-    [ -d /sys/class/ieee80211/phy0 ] && phy_ok=1
-    [ -e /dev/dri/card0 ] && dri_ok=1
-    if [ "$skip_adsp" = "0" ] && [ -r /lib/modules/adsp/modules.load ]; then
-        rp_cnt=0
-        for rp in /sys/class/remoteproc/remoteproc*; do
-            [ -r "$rp/state" ] || continue
-            rp_cnt=$((rp_cnt + 1))
-            if [ "$("$bb" cat "$rp/state" 2>/dev/null)" != "running" ]; then
-                rp_ok=0
-            fi
-        done
-        [ "$rp_cnt" -eq 0 ] && rp_ok=0
-    fi
-    if [ "$phy_ok" = "1" ] && [ "$dri_ok" = "1" ] && [ "$rp_ok" = "1" ]; then
+    if [ -e /dev/dri/card0 ]; then
         break
     fi
-    if ! "$bb" usleep 100000 2>/dev/null; then
+    if ! "$bb" usleep 50000 2>/dev/null; then
         "$bb" sleep 1
     fi
     wrem=$((wrem - 1))
 done
-[ -d /sys/class/ieee80211/phy0 ] && log "QCA6390 phy0 ready" || log "WARN: phy0 not ready within 8s"
-[ -e /dev/dri/card0 ] && log "DRM /dev/dri/card0 ready" || log "WARN: /dev/dri/card0 not ready within 8s"
-for rp in /sys/class/remoteproc/remoteproc*; do
-    [ -r "$rp/state" ] || continue
-    log "remoteproc $("$bb" basename "$rp") name=$("$bb" cat "$rp/name" 2>/dev/null) state=$("$bb" cat "$rp/state" 2>/dev/null)"
-done
+[ -e /dev/dri/card0 ] && log "DRM /dev/dri/card0 ready" || log "WARN: /dev/dri/card0 not ready within 2.5s"
 
 # 8. 交接给静态 /first_stage_init（ColorOS 17 的 /system/bin/init 不含 FirstStageMain，
 #    直接以 argc==1 调用 /system/bin/init 会立即 SIGABRT）。

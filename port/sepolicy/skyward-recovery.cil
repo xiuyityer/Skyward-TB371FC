@@ -16,6 +16,7 @@
 
 ; Recovery service dependencies in the standalone rootfs.
 (allow kernel rootfs (file (execute)))
+(allow kernel rootfs (system (firmware_load)))
 (allow vendor_init rootfs (file (execute getattr map open read)))
 (allow servicemanager rootfs (dir (open read)))
 (allow ueventd ueventd (capability (sys_nice)))

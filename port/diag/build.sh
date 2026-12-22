@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 python3 tests/check-init.py
-d=out/diag-v57
+d=out/diag-v58
 mkdir -p "$d"
 src=$(cd .. && pwd)
 echo '625371f1cedd649ccbeeda47b7e317a8ddb5554dafda553c20808355b2413efa  inputs/boot_a_qc13_dsi3.img' | sha256sum -c -
