@@ -48,8 +48,11 @@ require(files['system/etc/init/skyward-hal.rc'] == hal, 'unexpected HAL definiti
 names = re.findall(rb'^service (sky-[a-z]+) ', hal, re.M)
 controls = [line for line in files['system/etc/selinux/plat_property_contexts'].splitlines()
             if b'skyward_service_start_prop' in line]
-require(controls == [b'ctl.start$' + name + b' u:object_r:skyward_service_start_prop:s0 exact string'
-                     for name in names], 'unexpected HAL control properties')
+expected_controls = []
+for name in names:
+    expected_controls.append(b'ctl.start$' + name + b' u:object_r:skyward_service_start_prop:s0 exact string')
+    expected_controls.append(b'ctl.stop$' + name + b' u:object_r:skyward_service_start_prop:s0 exact string')
+require(controls == expected_controls, 'unexpected HAL control properties')
 inputs = ["plat_sepolicy", "system_ext_sepolicy", "product_sepolicy", "plat_pub_versioned",
           "30.0", "30.0.compat", "vendor_sepolicy"]
 sources = [root/'c17-cil'/(name+'.cil') for name in inputs] + [root/'sepolicy/skyward-recovery.cil']

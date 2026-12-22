@@ -37,3 +37,10 @@ service sky-boot /vendor/bin/hw/android.hardware.boot@1.1-service
     user root
     group root
     setenv LD_LIBRARY_PATH /skyward/wlan-lib:/vendor/lib64:/apex/com.android.vndk.v30/lib64:/system/lib64:/system_ext/lib64:/apex/com.android.i18n/lib64
+
+service sky-wpa /vendor/bin/hw/wpa_supplicant -i wlan0 -D nl80211 -c /skyward/run/supplicant/wpa_supplicant.conf
+    disabled
+    oneshot
+    user root
+    group root wifi inet
+    setenv LD_LIBRARY_PATH /skyward/wlan-lib:/vendor/lib64:/apex/com.android.vndk.v30/lib64:/system/lib64:/system_ext/lib64:/apex/com.android.i18n/lib64

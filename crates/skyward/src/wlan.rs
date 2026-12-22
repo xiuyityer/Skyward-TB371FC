@@ -188,8 +188,13 @@ impl Drop for Worker {
 }
 
 /// The supplicant running, and the address the network gave.
+enum Supplicant {
+    Child(Child),
+    Init(&'static str),
+}
+
 struct Running {
-    child: Child,
+    child: Supplicant,
     control: Control,
     monitor: Control,
     mac: [u8; 6],
@@ -830,7 +835,7 @@ fn place(file: &Firmware) -> Result<()> {
 }
 
 /// Start the supplicant on the interface, and wait for its control socket.
-fn start_supplicant(cfg: &Config, libraries: Option<&Path>) -> Result<Child> {
+fn start_supplicant(cfg: &Config, libraries: Option<&Path>) -> Result<Supplicant> {
     let home = Path::new(HOME);
     let sockets = home.join("sockets");
     fs::create_dir_all(&sockets).with_context(|| format!("make {}", sockets.display()))?;
@@ -842,6 +847,49 @@ fn start_supplicant(cfg: &Config, libraries: Option<&Path>) -> Result<Child> {
         .with_context(|| format!("write {}", settings.display()))?;
     fs::set_permissions(&settings, fs::Permissions::from_mode(0o644)).with_context(|| format!("open {} to the supplicant", settings.display()))?;
     let socket = sockets.join(&cfg.interface);
+    if skyward_sys::prop("ro.product.device").as_deref() == Some("tb371fc")
+        && cfg.supplicant == "/vendor/bin/hw/wpa_supplicant"
+        && cfg.interface == "wlan0"
+    {
+        const NAME: &str = "sky-wpa";
+        let state = "init.svc.sky-wpa";
+        if skyward_sys::prop(state).as_deref() == Some("running") {
+            let _ = skyward_sys::set_prop("ctl.stop", NAME);
+            let _ = skyward_sys::wait_prop(state, "stopped", END_WAIT);
+        }
+        if socket.exists() {
+            fs::remove_file(&socket).with_context(|| format!("take away {}", socket.display()))?;
+        }
+        skyward_sys::set_prop("ctl.start", NAME)?;
+        let until = Instant::now() + SOCKET_WAIT;
+        let mut saw_running = false;
+        while !socket.exists() {
+            let cur = skyward_sys::prop(state);
+            if cur.as_deref() == Some("running") {
+                saw_running = true;
+            } else if saw_running && cur.as_deref() == Some("stopped") {
+                bail!("wpa_supplicant (init service {NAME}) ended before opening its control socket");
+            }
+            if Instant::now() >= until {
+                let _ = skyward_sys::set_prop("ctl.stop", NAME);
+                bail!("wpa_supplicant opened no control socket in {} seconds", SOCKET_WAIT.as_secs());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        if let Ok(entries) = fs::read_dir("/proc") {
+            for entry in entries.flatten() {
+                if let Ok(exe) = fs::read_link(entry.path().join("exe")) {
+                    if exe == Path::new(&cfg.supplicant) {
+                        if let Ok(label) = fs::read_to_string(entry.path().join("attr/current")) {
+                            let _ = skyward_sys::kmsg(&format!("init started {NAME} {}", label.trim_end_matches('\0')));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        return Ok(Supplicant::Init(NAME));
+    }
     // One an earlier run left would answer nothing.
     if socket.exists() {
         fs::remove_file(&socket).with_context(|| format!("take away {}", socket.display()))?;
@@ -866,26 +914,46 @@ fn start_supplicant(cfg: &Config, libraries: Option<&Path>) -> Result<Child> {
             bail!("wpa_supplicant ended as it started: {status}");
         }
         if Instant::now() >= until {
-            end(&mut child, None);
+            let mut s = Supplicant::Child(child);
+            end(&mut s, None);
             bail!("wpa_supplicant opened no control socket in {} seconds", SOCKET_WAIT.as_secs());
         }
         thread::sleep(Duration::from_millis(100));
     }
-    Ok(child)
+    Ok(Supplicant::Child(child))
 }
 
 /// End the supplicant: asked to, where it can be, and killed after a while.
-fn end(child: &mut Child, control: Option<&Control>) {
-    if let Some(c) = control {
-        let _ = c.ask("TERMINATE");
-        let until = Instant::now() + END_WAIT;
-        while Instant::now() < until {
-            if let Ok(Some(_)) = child.try_wait() {
-                return;
+fn end(supplicant: &mut Supplicant, control: Option<&Control>) {
+    match supplicant {
+        Supplicant::Child(child) => {
+            if let Some(c) = control {
+                let _ = c.ask("TERMINATE");
+                let until = Instant::now() + END_WAIT;
+                while Instant::now() < until {
+                    if let Ok(Some(_)) = child.try_wait() {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
             }
-            thread::sleep(Duration::from_millis(50));
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        Supplicant::Init(name) => {
+            let state = format!("init.svc.{name}");
+            if let Some(c) = control {
+                let _ = c.ask("TERMINATE");
+                let until = Instant::now() + END_WAIT;
+                while Instant::now() < until {
+                    if skyward_sys::prop(&state).as_deref() == Some("stopped") {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+            }
+            let _ = skyward_sys::set_prop("ctl.stop", name);
+            let _ = skyward_sys::wait_prop(&state, "stopped", END_WAIT);
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
 }

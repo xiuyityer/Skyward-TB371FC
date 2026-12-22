@@ -431,8 +431,11 @@ def main() -> int:
     c.add_file("system/etc/init/hw/init.rc", args.init_rc.read_bytes(), mode=0o644)
     hal = (Path(__file__).resolve().parents[1] / "init/skyward-hal.rc").read_bytes()
     c.add_file("system/etc/init/skyward-hal.rc", hal, mode=0o644)
-    controls = b"".join(b"ctl.start$" + name + b" u:object_r:skyward_service_start_prop:s0 exact string\n"
-                        for name in re.findall(rb"^service (sky-[a-z]+) ", hal, re.M))
+    controls = b"".join(
+        b"ctl.start$" + name + b" u:object_r:skyward_service_start_prop:s0 exact string\n"
+        + b"ctl.stop$" + name + b" u:object_r:skyward_service_start_prop:s0 exact string\n"
+        for name in re.findall(rb"^service (sky-[a-z]+) ", hal, re.M)
+    )
     c.add_file("system/etc/init/adbd.rc", ADBD_RC.encode("utf-8"), mode=0o644)
     c.add_file("system/etc/init/servicemanager.rc", SERVICEMANAGER_RC.encode("utf-8"), mode=0o644)
     c.add_file("system/etc/init/logd.rc", LOGD_RC.encode("utf-8"), mode=0o644)

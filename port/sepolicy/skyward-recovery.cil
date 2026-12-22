@@ -90,3 +90,11 @@
 (allow hal_keymaster_default hal_secureclock_service (service_manager (add find)))
 (allow hal_keymaster_default hal_sharedsecret_service (service_manager (add find)))
 (allow vendor_hal_gatekeeper_qti ion_device (chr_file (open read ioctl)))
+
+; Init-launched wpa_supplicant runs in hal_wifi_supplicant_default (enforcing).
+; Permit reading its recovery-generated config/libs and replying over its ctrl_interface socket.
+(typeattributeset socket_between_core_and_vendor_violators (hal_wifi_supplicant_default))
+(allow hal_wifi_supplicant_default rootfs (file (read getattr open map execute)))
+(allow hal_wifi_supplicant_default rootfs (dir (open read search write add_name remove_name)))
+(allow hal_wifi_supplicant_default rootfs (sock_file (create getattr setattr unlink read write)))
+(allow hal_wifi_supplicant_default recovery (unix_dgram_socket (sendto)))
