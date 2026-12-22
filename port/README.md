@@ -22,7 +22,7 @@ cp target/system-init/aarch64-linux-android/release/system-init port/out/
 - port/c17-base/sys 和 vnd 为系统与厂商文件树，同一基线的 CIL 源文件放在 port/c17-cil，输入列表见 diag/policy.sh。
 - port/c17-adbd/extract 和 port/c17-extra 提供 ADB 及依赖。具体清单见 scripts/build-base-ramdisk.py。
 
-编译策略并打包时，先运行 `DIAGNOSTIC=1 bash port/diag/policy.sh`，然后执行 `bash port/diag/build.sh`。输出位于 `port/out/diag-v45`。打包后须执行 `python3 port/tests/check-image.py --diagnostic port/out/diag-v45/recovery.img` 核对内核、USB 默认值、控制属性和更新渠道。检查不替代实机验收与组件许可核对。
+编译策略并打包时，先运行 `DIAGNOSTIC=1 bash port/diag/policy.sh`，然后执行 `bash port/diag/build.sh`。输出位于 `port/out/diag-v57`。打包后须执行 `python3 port/tests/check-image.py --diagnostic port/out/diag-v57/recovery.img` 核对内核、USB 默认值、控制属性和更新渠道。检查不替代实机验收与组件许可核对。
 
 ## 更新约定
 

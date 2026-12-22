@@ -30,6 +30,8 @@ on init
     symlink /dev/binderfs/vndbinder /dev/vndbinder
 
     mkdir /skyward/run 0755 root root
+    copy /skyward/ld.config.txt /linkerconfig/ld.config.txt
+    chmod 0644 /linkerconfig/ld.config.txt
     mkdir /mnt/system 0755 root root
     mkdir /mnt/vendor 0755 root root
     mkdir /mnt/product 0755 root root

@@ -1144,7 +1144,11 @@ fn read_slots() -> Result<skyward_vab::BootSlots, String> {
         let control = skyward_vab::boot::BootControl::open(&binder, &hardware)?;
         control.slots()
     };
-    read().map_err(|e| format!("{e:#}"))
+    read().map_err(|e| {
+        let msg = format!("{e:#}");
+        let _ = skyward_sys::kmsg(&format!("read_slots failed: {msg}"));
+        msg
+    })
 }
 
 /// Have the bootloader start `slot` next and give what the boot control

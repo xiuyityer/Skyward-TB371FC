@@ -23,7 +23,7 @@ for node in /dev/qseecom /dev/sg0 /dev/sg3; do
 done
 # Mirror the C17 UFS alias in /dev only. Do not replace existing device links.
 alias_dir=/dev/block/tb371fc-ufshc
-"$bb" mkdir -p "$alias_dir/by-name"
+"$bb" mkdir -p "$alias_dir"
 ensure_link() {
     if [ -L "$2" ]; then
         [ "$("$bb" readlink "$2")" = "$1" ]
@@ -31,7 +31,7 @@ ensure_link() {
         [ ! -e "$2" ] && "$bb" ln -s "$1" "$2"
     fi
 }
-ensure_link /dev/block/by-name/ssd "$alias_dir/by-name/ssd"
+ensure_link /dev/block/by-name "$alias_dir/by-name"
 ensure_link "$alias_dir" /dev/block/bootdevice
 
 # The installed service names its older C++ runtime by absolute path. Use
@@ -45,22 +45,3 @@ if [ -f "$dest" ]; then
     "$bb" mount -o remount,bind,ro "$dest"
     "$bb" grep -Fq " $dest rootfs ro," /proc/mounts
 fi
-
-# init-launched vendor processes can lose LD_LIBRARY_PATH on transition.
-# Use the installed vendor ABI for vendor programs only, keeping the
-# framework and recovery on their own runtime.
-[ -d /linkerconfig ]
-[ ! -e /linkerconfig/ld.config.txt ]
-"$bb" cat >/linkerconfig/ld.config.txt <<'CONFIG'
-dir.vendor = /vendor/bin/hw
-dir.system = /system/bin
-dir.system = /system_ext/bin
-
-[vendor]
-namespace.default.isolated = false
-namespace.default.search.paths = /skyward/wlan-lib:/vendor/lib64:/apex/com.android.vndk.v30/lib64:/system/lib64:/system_ext/lib64:/mnt/system/system/lib64:/apex/com.android.i18n/lib64
-
-[system]
-namespace.default.isolated = false
-namespace.default.search.paths = /system/lib64:/system_ext/lib64:/vendor/lib64
-CONFIG

@@ -377,6 +377,9 @@ def main() -> int:
     c.add_file("skyward/prepare-vendor.sh", (Path(__file__).resolve().parents[1] / "init/prepare-vendor.sh").read_bytes(), mode=0o750)
     c.add_symlink("system/bin/ueventd", "init")
     c.add_symlink("skyward/wlan-lib/libc++.so", "/system/lib64/libc++.so")
+    c.add_symlink("skyward/wlan-lib/libbase.so", "/apex/com.android.vndk.v30/lib64/libbase.so")
+    c.add_symlink("skyward/wlan-lib/libcrypto.so", "/apex/com.android.vndk.v30/lib64/libcrypto.so")
+    c.add_symlink("skyward/wlan-lib/libssl.so", "/apex/com.android.vndk.v30/lib64/libssl.so")
     c.add_symlink("system/bin/linker64", "/system/bin/bootstrap/linker64")
     c.add_symlink("system/bin/adbd", "/system/adbd/bin/adbd")
     c.add_symlink("system/bin/fsck.ext4", "e2fsck")
@@ -425,6 +428,28 @@ def main() -> int:
         src = args.adbd_root / "etc" / name
         if src.is_file():
             c.add_file(f"system/adbd/etc/{name}", src.read_bytes(), mode=0o644)
+
+    # Pre-seed linkerconfig so init-launched enforcing services (adbd and vendor HALs)
+    # resolve their private libraries even when AT_SECURE ignores LD_LIBRARY_PATH.
+    ld_config = (
+        "dir.vendor = /vendor/bin/hw\n"
+        "dir.adbd = /system/adbd/bin\n"
+        "dir.system = /system/bin\n"
+        "dir.system = /system_ext/bin\n"
+        "\n"
+        "[adbd]\n"
+        "namespace.default.isolated = false\n"
+        "namespace.default.search.paths = /system/adbd/lib64:/system/lib64\n"
+        "\n"
+        "[vendor]\n"
+        "namespace.default.isolated = false\n"
+        "namespace.default.search.paths = /skyward/wlan-lib:/vendor/lib64:/system/lib64:/apex/com.android.vndk.v30/lib64:/system_ext/lib64:/mnt/system/system/lib64:/apex/com.android.i18n/lib64\n"
+        "\n"
+        "[system]\n"
+        "namespace.default.isolated = false\n"
+        "namespace.default.search.paths = /system/lib64:/system_ext/lib64:/vendor/lib64\n"
+    )
+    c.add_file("skyward/ld.config.txt", ld_config.encode("utf-8"), mode=0o644)
 
     # Init configs and default props
     c.add_file("prop.default", args.prop_default.read_bytes(), mode=0o644)
