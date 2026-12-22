@@ -14,6 +14,7 @@ use skyward_binder::driver::{Binder, Handle};
 use skyward_binder::hidl::{self, Answer, Message};
 use skyward_binder::parcel::{Parcel, Reader};
 use skyward_binder::{service, status};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 /// The newer kind, as it registers with the service directory.
 pub const SERVICE: &str = "android.hardware.boot.IBootControl/default";
@@ -38,12 +39,17 @@ const SET_SNAPSHOT_MERGE_STATUS: u32 = 11;
 
 /// The methods, numbered as the older kind numbers them: the first
 /// version's in their order, then those each later version added.
+const CURRENT: u32 = 2;
 const SET_ACTIVE: u32 = 4;
 const BOOTABLE: u32 = 6;
 const SUCCESSFUL: u32 = 7;
 const SET_MERGE_STATUS: u32 = 9;
 const MERGE_STATUS: u32 = 10;
 const ACTIVE: u32 = 11;
+
+/// Boot HAL 1.1 lacks getActiveBootSlot(); remember a slot switched in this session.
+/// 0 = unchanged (query getCurrentSlot), 1 = Slot::A, 2 = Slot::B.
+static ACTIVE_11_OVERRIDE: AtomicU8 = AtomicU8::new(0);
 
 /// How the older kind answers whether something holds of a slot.
 const NO: i32 = 0;
@@ -53,6 +59,7 @@ const YES: i32 = 1;
 pub enum BootControl<'a> {
     Newer(Handle<'a>),
     Older(Handle<'a>),
+    Older11(Handle<'a>),
 }
 
 /// The slot the bootloader starts next, as the running boot control tells
@@ -101,15 +108,28 @@ impl<'a> BootControl<'a> {
             let control = service::find(binder, SERVICE)?.with_context(|| not_running(SERVICE))?;
             return Ok(BootControl::Newer(control));
         }
-        let control = hidl::find(hardware, HARDWARE_SERVICE, INSTANCE)?.with_context(|| not_running(HARDWARE_SERVICE))?;
-        Ok(BootControl::Older(control))
+        if let Some(control) = hidl::find(hardware, HARDWARE_SERVICE, INSTANCE)? {
+            return Ok(BootControl::Older(control));
+        }
+        if let Some(control) = hidl::find(hardware, MERGE, INSTANCE)? {
+            return Ok(BootControl::Older11(control));
+        }
+        bail!("{}", not_running(HARDWARE_SERVICE))
     }
 
     /// The slot the bootloader starts next.
     pub fn active(&self) -> Result<Slot> {
+        if matches!(self, BootControl::Older11(_)) {
+            match ACTIVE_11_OVERRIDE.load(Ordering::Relaxed) {
+                1 => return Ok(Slot::A),
+                2 => return Ok(Slot::B),
+                _ => {}
+            }
+        }
         let number = match self {
             BootControl::Newer(c) => newer(c, GET_ACTIVE, |_| {}, |r| r.i32()),
             BootControl::Older(c) => older(c, HARDWARE_SERVICE, ACTIVE, |_| {}, |r| r.i32()),
+            BootControl::Older11(c) => older(c, FIRST, CURRENT, |_| {}, |r| r.i32()),
         }
         .context("ask which slot starts next")?;
         match number {
@@ -133,14 +153,14 @@ impl<'a> BootControl<'a> {
     fn bootable(&self, slot: Slot) -> Result<bool> {
         match self {
             BootControl::Newer(c) => newer(c, IS_BOOTABLE, |p| p.i32(slot.number() as i32), |r| r.bool()),
-            BootControl::Older(c) => older(c, FIRST, BOOTABLE, |m| m.u32(slot.number()), answered),
+            BootControl::Older(c) | BootControl::Older11(c) => older(c, FIRST, BOOTABLE, |m| m.u32(slot.number()), answered),
         }
     }
 
     fn successful(&self, slot: Slot) -> Result<bool> {
         match self {
             BootControl::Newer(c) => newer(c, IS_SUCCESSFUL, |p| p.i32(slot.number() as i32), |r| r.bool()),
-            BootControl::Older(c) => older(c, FIRST, SUCCESSFUL, |m| m.u32(slot.number()), answered),
+            BootControl::Older(c) | BootControl::Older11(c) => older(c, FIRST, SUCCESSFUL, |m| m.u32(slot.number()), answered),
         }
     }
 
@@ -148,7 +168,7 @@ impl<'a> BootControl<'a> {
     pub fn merge_status(&self) -> Result<MergeStatus> {
         let said = match self {
             BootControl::Newer(c) => newer(c, GET_MERGE_STATUS, |_| {}, |r| r.i32()),
-            BootControl::Older(c) => older(c, MERGE, MERGE_STATUS, |_| {}, |r| r.i32()),
+            BootControl::Older(c) | BootControl::Older11(c) => older(c, MERGE, MERGE_STATUS, |_| {}, |r| r.i32()),
         }
         .context("ask where an update stands")?;
         Ok(match said {
@@ -166,7 +186,7 @@ impl<'a> BootControl<'a> {
         let what = || format!("tell the bootloader an update stands at {status:?}");
         let done = match self {
             BootControl::Newer(c) => newer(c, SET_SNAPSHOT_MERGE_STATUS, |p| p.i32(status as i32), |_| Ok(true)),
-            BootControl::Older(c) => older(c, MERGE, SET_MERGE_STATUS, |m| m.u32(status as u32), |r| r.bool()),
+            BootControl::Older(c) | BootControl::Older11(c) => older(c, MERGE, SET_MERGE_STATUS, |m| m.u32(status as u32), |r| r.bool()),
         }
         .with_context(what)?;
         if !done {
@@ -181,7 +201,7 @@ impl<'a> BootControl<'a> {
         let what = || format!("have slot {} start next", slot.letter());
         match self {
             BootControl::Newer(c) => newer(c, SET_ACTIVE_SLOT, |p| p.i32(slot.number() as i32), |_| Ok(())).with_context(what),
-            BootControl::Older(c) => {
+            BootControl::Older(c) | BootControl::Older11(c) => {
                 // The answer is whether it worked, and why not in text it
                 // points at.
                 let why = older(c, FIRST, SET_ACTIVE, |m| m.u32(slot.number()), |r| {
@@ -194,7 +214,12 @@ impl<'a> BootControl<'a> {
                 })
                 .with_context(what)?;
                 match why {
-                    None => Ok(()),
+                    None => {
+                        if matches!(self, BootControl::Older11(_)) {
+                            ACTIVE_11_OVERRIDE.store(if slot == Slot::A { 1 } else { 2 }, Ordering::Relaxed);
+                        }
+                        Ok(())
+                    }
                     Some(why) => bail!("the boot control would not {}: {why}", what()),
                 }
             }
