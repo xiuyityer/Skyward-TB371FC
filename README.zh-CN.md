@@ -1,3 +1,4 @@
+> 本文为上游说明。TB371FC 安装限制和更新渠道见[移植说明](README.md)。
 ![Skyward Recovery](assets/hero.jpg)
 
 # Skyward

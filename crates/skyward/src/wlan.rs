@@ -86,7 +86,7 @@ pub enum Command {
 enum Inbox {
     Command(Command),
     Address(u64, Result<Asked>),
-    Reach(u64, Reach),
+    Reach(Arc<AtomicBool>, Reach),
     Time(Result<Time>),
     End,
 }
@@ -199,9 +199,9 @@ struct Running {
     /// what an earlier one answers is let go.
     asking: Option<(u64, Arc<AtomicBool>)>,
     asked: u64,
-    /// The number of the last look at how far the network reaches; what an
+    /// The cancellation flag of the last look at how far the network reaches; what an
     /// earlier one finds is let go.
-    probed: u64,
+    probed: Option<Arc<AtomicBool>>,
     /// When to ask for an address again after the network gave none.
     retry_at: Option<Instant>,
     polled_at: Instant,
@@ -394,7 +394,7 @@ impl Station {
             lease: None,
             asking: None,
             asked: 0,
-            probed: 0,
+            probed: None,
             retry_at: None,
             polled_at: Instant::now(),
             counted: None,
@@ -583,16 +583,28 @@ impl Station {
     fn probe(&mut self, dns: Vec<Ipv4Addr>) {
         let (page, back) = (self.cfg.probe.clone(), self.back.clone());
         let Some(r) = &mut self.running else { return };
-        r.probed += 1;
-        let n = r.probed;
+        // Some hotspots hand out a lease before their DNS proxy is ready.
+        // A fresh token per probe prevents stale results after a WLAN restart.
+        let stop = Arc::new(AtomicBool::new(false));
+        if let Some(old) = r.probed.replace(stop.clone()) {
+            old.store(true, Ordering::Release);
+        }
         thread::spawn(move || {
-            let reach = reach::probe(&page, &dns);
-            back.tell(Inbox::Reach(n, reach));
+            let mut result = reach::probe(&page, &dns);
+            if matches!(result, Reach::Offline(_)) && !stop.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_secs(2));
+                if stop.load(Ordering::Acquire) {
+                    return;
+                }
+                let _ = skyward_sys::kmsg("retrying WLAN connectivity check after initial failure");
+                result = reach::probe(&page, &dns);
+            }
+            back.tell(Inbox::Reach(stop, result));
         });
     }
 
-    fn reached(&mut self, n: u64, reach: Reach) {
-        if self.running.as_ref().is_none_or(|r| r.probed != n) {
+    fn reached(&mut self, stop: Arc<AtomicBool>, reach: Reach) {
+        if stop.load(Ordering::Acquire) {
             return;
         }
         let Some(Joined { stage: Stage::Connected(link), .. }) = &mut self.state.joined else { return };
@@ -655,6 +667,9 @@ impl Station {
         r.retry_at = None;
         if let Some((_, stop)) = r.asking.take() {
             stop.store(true, Ordering::Relaxed);
+        }
+        if let Some(stop) = r.probed.take() {
+            stop.store(true, Ordering::Release);
         }
         if r.lease.take().is_some()
             && let Err(e) = iface::unconfigure(&self.cfg.interface)

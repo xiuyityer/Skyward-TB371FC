@@ -439,6 +439,8 @@ pub fn installed_props(slot: Slot) -> Result<HashMap<String, String>> {
         let files: &[&str] = match base(m).as_str() {
             "system" => &["system/build.prop"],
             "vendor" => &["default.prop", "build.prop"],
+            // ColorOS publishes the installed build overrides at the partition root.
+            "my_manifest" => &["etc/build.prop", "build.prop"],
             _ => &["etc/build.prop"],
         };
         for f in files {

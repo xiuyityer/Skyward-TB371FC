@@ -1,5 +1,8 @@
 use anyhow::{bail, Context, Result};
 use cpio::{NewcBuilder, NewcReader};
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use std::ffi::{CString, OsStr};
 use std::fs;
 use std::io::{Cursor, Read, Write};
@@ -48,14 +51,55 @@ pub struct Ramdisk {
     pub entries: Vec<Entry>,
 }
 
+/// Compression format of a ramdisk blob.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RamdiskFormat {
+    Lz4Legacy,
+    Gzip,
+    Uncompressed,
+}
+
+impl RamdiskFormat {
+    pub fn detect(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(&[0x02, 0x21, 0x4c, 0x18]) {
+            Some(RamdiskFormat::Lz4Legacy)
+        } else if bytes.starts_with(&[0x1f, 0x8b]) {
+            Some(RamdiskFormat::Gzip)
+        } else if bytes.starts_with(b"070701") {
+            Some(RamdiskFormat::Uncompressed)
+        } else {
+            None
+        }
+    }
+}
+
 impl Ramdisk {
     /// Unpack an LZ4 (legacy framing) compressed newc archive, as Android
     /// boot images carry.
     pub fn decode(compressed: &[u8]) -> Result<Self> {
         let mut cpio = Vec::new();
         lz4_flex::frame::FrameDecoder::new(compressed).read_to_end(&mut cpio).context("lz4 decode")?;
+        Self::decode_cpio(&cpio)
+    }
+
+    /// Unpack a gzip, LZ4 legacy, or uncompressed newc ramdisk archive.
+    pub fn decode_any(bytes: &[u8]) -> Result<Self> {
+        match RamdiskFormat::detect(bytes) {
+            Some(RamdiskFormat::Lz4Legacy) => Self::decode(bytes),
+            Some(RamdiskFormat::Gzip) => {
+                let mut cpio = Vec::new();
+                GzDecoder::new(bytes).read_to_end(&mut cpio).context("gzip decode")?;
+                Self::decode_cpio(&cpio)
+            }
+            Some(RamdiskFormat::Uncompressed) => Self::decode_cpio(bytes),
+            None => bail!("unknown ramdisk format"),
+        }
+    }
+
+    /// Unpack an uncompressed newc cpio archive.
+    pub fn decode_cpio(cpio: &[u8]) -> Result<Self> {
         let mut entries = Vec::new();
-        let mut rest = Cursor::new(cpio.as_slice());
+        let mut rest = Cursor::new(cpio);
         loop {
             let mut r = NewcReader::new(rest).context("cpio entry")?;
             if r.entry().is_trailer() {
@@ -78,6 +122,14 @@ impl Ramdisk {
             rest = r.finish().context("cpio entry end")?;
         }
         Ok(Ramdisk { entries })
+    }
+
+    /// Pack as a gzip-compressed newc archive (used by ACK 6.18.65 v2 boot
+    /// images such as Lenovo TB371FC).
+    pub fn encode_gzip(&self) -> Result<Vec<u8>> {
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&self.archive()?).context("gzip encode")?;
+        enc.finish().context("gzip finish")
     }
 
     /// Pack as a newc archive compressed the way AOSP packs boot ramdisks,
@@ -452,5 +504,20 @@ mod tests {
         assert_eq!((unzip.data.as_slice(), unzip.mode, unzip.gid), (b"recovery".as_slice(), S_IFLNK | 0o755, 2000));
         assert_eq!(back.entries.len(), count, "no second entry of the name");
         assert!(back.find("system/bin/ziptool").is_some(), "what it pointed to stays");
+    }
+
+    #[test]
+    fn gzip_ramdisk_round_trip_and_format_detection() {
+        let mut rd = Ramdisk { entries: Vec::new() };
+        rd.add("init", 0o755, b"#!/bin/busybox sh\n".to_vec()).unwrap();
+        rd.add("lib/modules/nt36523_ts.ko", 0o644, b"ko-bytes".to_vec()).unwrap();
+        let gz = rd.encode_gzip().unwrap();
+        assert_eq!(RamdiskFormat::detect(&gz), Some(RamdiskFormat::Gzip));
+        let back = Ramdisk::decode_any(&gz).unwrap();
+        assert_eq!(back.find("init").unwrap().data, b"#!/bin/busybox sh\n");
+        assert_eq!(back.find("lib/modules/nt36523_ts.ko").unwrap().data, b"ko-bytes");
+        let raw = rd.archive().unwrap();
+        assert_eq!(RamdiskFormat::detect(&raw), Some(RamdiskFormat::Uncompressed));
+        assert_eq!(Ramdisk::decode_any(&raw).unwrap().entries.len(), back.entries.len());
     }
 }

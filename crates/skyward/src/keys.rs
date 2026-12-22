@@ -55,8 +55,17 @@ fn read(slot: skyward_vab::Slot, libraries: Option<&Path>) -> Result<Phone> {
     let mut partitions = Vec::new();
     for name in PARTITIONS {
         let named = format!("{name}{}", slot.suffix());
-        let partition = mounted.iter().find(|m| m.partition == named).with_context(|| format!("{named} is not mounted"))?;
-        partitions.push(Partition::mounted(name, &partition.mount_point));
+        let mut root = mounted.iter().find(|m| m.partition == named).map(|m| m.mount_point.clone());
+        // TB371FC ships ODM files within the current slot vendor filesystem.
+        if root.is_none() && name == "odm" && skyward_sys::prop("ro.product.device").as_deref() == Some("tb371fc") {
+            let vendor = format!("vendor{}", slot.suffix());
+            root = mounted
+                .iter()
+                .find(|m| m.partition == vendor)
+                .map(|m| m.mount_point.join("odm"))
+                .filter(|dir| dir.is_dir() && !dir.is_symlink());
+        }
+        partitions.push(Partition::mounted(name, root.with_context(|| format!("{named} is not mounted"))?));
     }
     Phone::read(partitions, properties, libraries)
 }

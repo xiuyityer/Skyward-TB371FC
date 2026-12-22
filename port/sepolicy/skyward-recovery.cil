@@ -1,0 +1,29 @@
+; TB371FC (SM8250) ACK 6.18.65 — Skyward recovery minimal SELinux overlay
+;
+; Background:
+; - ColorOS 17's normal-boot `plat_sepolicy.cil` strips `recovery_only()` allow
+;   rules and omits the `init -> recovery` domain transition (verified on
+;   `out/c17-m4.53/policy/`).
+; - In the standalone recovery initramfs, `/system/bin/recovery` and
+;   `/system/adbd/bin/adbd` live on `rootfs` unless separately labeled.
+; - Marking `recovery` and `adbd` as `typepermissive` keeps the kernel overall
+;   Enforcing while logging real AVCs for least-privilege tightening after the
+;   first on-device boot test.
+
+(typepermissive recovery)
+(typepermissive adbd)
+
+; Allow init to spawn recovery with `seclabel u:r:recovery:s0`.
+(allow init recovery (process (transition siginh rlimitinh)))
+(dontaudit init recovery (process (noatsecure)))
+(allow init recovery (fd (use)))
+(allow recovery init (process (sigchld)))
+(allow init recovery_socket (sock_file (create getattr setattr unlink write)))
+
+; Entrypoints for recovery initramfs services executed from rootfs.
+(allow recovery rootfs (file (read getattr map execute open entrypoint)))
+(allow adbd rootfs (file (read getattr map execute open entrypoint)))
+(allow ueventd rootfs (file (read getattr map execute open entrypoint)))
+(allow ueventd init_exec (file (read getattr map execute open entrypoint)))
+(allow servicemanager rootfs (file (read getattr map execute open entrypoint)))
+(allow logd rootfs (file (read getattr map execute open entrypoint)))

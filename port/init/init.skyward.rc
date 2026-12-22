@@ -1,0 +1,15 @@
+# TB371FC ACK 6.18.65 Skyward recovery 服务参考片段
+# 当使用最小自建 recovery base ramdisk（非原厂 Android recovery）时，
+# 由 /init 导入此文件以启动 recovery 控制 socket 与 Skyward 主服务。
+
+service recovery /system/bin/recovery
+    user root
+    socket recovery stream 0600 system system
+    seclabel u:r:recovery:s0
+    setenv PATH /sbin:/system/bin:/vendor/bin:/bin
+    setenv LD_LIBRARY_PATH /system/lib64:/vendor/lib64
+    critical
+
+on boot
+    class_start default
+    start recovery

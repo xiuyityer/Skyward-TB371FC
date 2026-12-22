@@ -1,0 +1,12 @@
+#!/system/bin/sh
+# adbd executes /system/bin/reboot in this minimal recovery.
+case "$#" in
+    0) request=reboot ;;
+    1) case "$1" in
+        "") request=reboot ;;
+        bootloader|recovery) request="reboot,$1" ;;
+        *) exit 2 ;;
+    esac ;;
+    *) exit 2 ;;
+esac
+exec /system/bin/setprop sys.powerctl "$request"

@@ -152,7 +152,14 @@ const NORMAL_MAX: [(&str, &str); 3] = [
 /// display driver booted with gives that maximum in the device tree.
 fn normal_max(max: u32) -> Result<u32> {
     let param = "/sys/module/msm_drm/parameters/dsi_display0";
-    let boot = fs::read_to_string(param).with_context(|| format!("read {param}"))?;
+    let boot = match fs::read_to_string(param) {
+        Ok(boot) => boot,
+        // Mainline drm/msm (e.g. TB371FC ACK 6.18 with tb371fc-ktz8866) has no
+        // dsi_display0 module parameter or Xiaomi HBM DT split; use the full
+        // backlight max_brightness directly.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(max),
+        Err(e) => return Err(e).with_context(|| format!("read {param}")),
+    };
     // The panel's node, then its configuration after a colon, as in
     // "qcom,mdss_dsi_m1_42_02_0a_dsc_cmd:"; the driver takes no name
     // without the colon either.
@@ -1192,7 +1199,11 @@ fn installed(cfg: &DeviceConfig, info: &skyward_info::DeviceInfo) -> Result<Inst
     let props = skyward_info::installed_props(slot)?;
     let prop = |name: &str| props.get(name).cloned().with_context(|| format!("the installed system says no {name}"));
     Ok(Installed {
-        device: prop("ro.product.mod_device")?,
+        device: props
+            .get("ro.product.mod_device")
+            .or_else(|| props.get("ro.product.device"))
+            .cloned()
+            .context("the installed system says no ro.product.mod_device or ro.product.device")?,
         version: prop(&cfg.device.os_version_prop)?,
         android: prop("ro.build.version.release")?,
         unlocked: skyward_block::boot_param("androidboot.flash.locked")?.as_deref() == Some("0"),
@@ -1425,7 +1436,7 @@ impl<'a> Pages<'a> {
             skyward_info::DeviceInfo::of_config(cfg, battery)
         });
         let fonts = Fonts::load(font, 0, mono)?;
-        let mut surface = KmsSurface::open("/dev/dri/card0")?;
+        let mut surface = KmsSurface::open("/dev/dri/card0", cfg.display.refresh_hz)?;
         let (w, h) = surface.size();
         // A touch controller that follows the panel wakes as the panel goes
         // from rest to running, and at no other time. The recovery service
@@ -1439,7 +1450,7 @@ impl<'a> Pages<'a> {
             surface.settle()?;
         }
         eprintln!("display {}", surface.describe());
-        let inputs = Inputs::open(w, h, cfg.touch.writes.clone())?;
+        let inputs = Inputs::open(w, h, cfg.touch.writes.clone(), cfg.touch.rotation)?;
         let started = Instant::now();
         let control = Control::open()?;
         let haptics = match cfg.haptics.as_ref().map(Haptics::open).transpose() {

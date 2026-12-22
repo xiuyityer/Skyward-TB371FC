@@ -323,6 +323,10 @@ pub struct Display {
     /// sliding over another rounds its leading corners to it.
     #[serde(default)]
     pub corner_radius: u32,
+    /// Preferred panel refresh rate in Hz when the display offers more than
+    /// one mode at the preferred size (e.g. 120 on a 60/120/144 Hz panel).
+    #[serde(default)]
+    pub refresh_hz: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -344,7 +348,8 @@ impl Default for Modules {
 }
 
 /// The touchscreen, on phones whose touch controller is to be told
-/// something before a recovery can read touches from it.
+/// something before a recovery can read touches from it, or reports
+/// coordinates rotated relative to the display scanout.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Touch {
     /// What is written once the touchscreen's input device has appeared,
@@ -352,6 +357,10 @@ pub struct Touch {
     /// step of starting the controller.
     #[serde(default)]
     pub writes: Vec<Write>,
+    /// Clockwise rotation in degrees (0, 90, 180 or 270) applied to touch
+    /// coordinates to align them with the panel scanout orientation.
+    #[serde(default)]
+    pub rotation: u16,
 }
 
 /// Partitions as the phone itself mounts them.
@@ -533,6 +542,12 @@ impl DeviceConfig {
 
     pub fn parse(text: &str) -> Result<Self> {
         let cfg: DeviceConfig = toml::from_str(text).context("parse device config")?;
+        ensure!(cfg.display.refresh_hz != Some(0), "[display] refresh_hz must be greater than 0");
+        ensure!(
+            matches!(cfg.touch.rotation, 0 | 90 | 180 | 270),
+            "[touch] rotation: {} must be 0, 90, 180 or 270",
+            cfg.touch.rotation
+        );
         for log in &cfg.wipe.logs {
             let path = Path::new(log);
             let plain = path.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
@@ -666,8 +681,20 @@ mod tests {
         assert_eq!(cfg.device.os_version_prop, "ro.build.display.id");
         assert_eq!(cfg.modules.sources, default_module_sources());
         assert!(cfg.modules.load.is_empty());
+        assert_eq!((cfg.display.refresh_hz, cfg.touch.rotation), (None, 0));
         assert_eq!((cfg.firmware, cfg.wlan, cfg.update), (None, None, None), "a phone may have none of them");
         assert_eq!(cfg.logd, None, "a recovery's own logd usually has all it needs");
+    }
+
+    #[test]
+    fn display_refresh_and_touch_rotation_are_validated() {
+        let ok = DeviceConfig::parse("[device]\ncodename = \"tb371fc\"\n[display]\nrefresh_hz = 120\n[touch]\nrotation = 90\n").unwrap();
+        assert_eq!((ok.display.refresh_hz, ok.touch.rotation), (Some(120), 90));
+        for rot in [0, 90, 180, 270] {
+            assert!(DeviceConfig::parse(&format!("[device]\ncodename = \"x\"\n[touch]\nrotation = {rot}\n")).is_ok());
+        }
+        assert!(DeviceConfig::parse("[device]\ncodename = \"x\"\n[display]\nrefresh_hz = 0\n").is_err());
+        assert!(DeviceConfig::parse("[device]\ncodename = \"x\"\n[touch]\nrotation = 45\n").is_err());
     }
 
     #[test]

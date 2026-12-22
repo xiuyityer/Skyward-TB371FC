@@ -5,7 +5,13 @@ use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
 /// Where the phone's own partitions keep the table.
-pub const FILES: [&str; 2] = ["/vendor/etc/fstab.qcom", "/odm/etc/fstab.qcom"];
+pub const FILES: [&str; 5] = [
+    "/vendor/etc/fstab.qcom",
+    "/odm/etc/fstab.qcom",
+    "/vendor/etc/fstab.tb371fc",
+    "/vendor/fstab0",
+    "/fstab.tb371fc",
+];
 
 /// One filesystem the phone knows about.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,5 +171,21 @@ mod tests {
     fn comments_and_short_lines_are_passed_over() {
         assert!(entries("# nothing\n\n/dev/x /y f2fs rw\n").is_empty());
         assert_eq!(entries(TABLE).len(), 3);
+    }
+
+    #[test]
+    fn parses_tb371fc_ack618_fstab_with_custom_keydirectory() {
+        let tb371fc = "\
+/dev/block/by-name/metadata /metadata ext4 noatime,nosuid,nodev wait,first_stage_mount
+/dev/block/by-name/userdata /data f2fs noatime,nosuid,nodev,discard latemount,wait,fileencryption=aes-256-xts:aes-256-cts:v2,metadata_encryption=aes-256-xts,keydirectory=/metadata/vold/tb371fc/metadata_encryption
+";
+        let list = entries(tb371fc);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].mount_point, "/metadata");
+        assert_eq!(list[0].filesystem, "ext4");
+        assert_eq!(list[1].extra("metadata_encryption"), Some("aes-256-xts"));
+        assert_eq!(list[1].extra("keydirectory"), Some("/metadata/vold/tb371fc/metadata_encryption"));
+        assert!(FILES.contains(&"/vendor/etc/fstab.tb371fc"));
+        assert!(FILES.contains(&"/vendor/fstab0"));
     }
 }

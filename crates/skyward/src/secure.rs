@@ -89,6 +89,13 @@ pub fn prepare_hardware_directory(wanted: &[String]) -> Result<()> {
     // between them on how a program's own storage is laid out, so the
     // installed system's programs are loaded by the installed system's
     // loader rather than by the older one a recovery carries.
+    if skyward_sys::prop("ro.product.device").as_deref() == Some("tb371fc") {
+        if let Some(at) = bundle("com.android.i18n")? {
+            if !at.join("lib64/libandroidicu.so").is_file() {
+                anyhow::bail!("installed i18n bundle lacks libandroidicu.so");
+            }
+        }
+    }
     let loader = Path::new(EARLY_LOADER);
     let from = bundle(RUNTIME_BUNDLE)?
         .map(|at| at.join(BUNDLE_LOADER))

@@ -15,3 +15,16 @@ NOTES.md
 TODO.md
 *.draft.md
 notes/
+
+/out/
+/port/out/
+/port/inputs/
+/port/c17-*/
+/port/src
+*.img
+*.log
+*.ko
+*.cpio
+*.img.gz
+*.img.zip
+__pycache__/

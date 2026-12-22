@@ -1,0 +1,23 @@
+{
+  "image_size": 36995072,
+  "image_sha256": "625371f1cedd649ccbeeda47b7e317a8ddb5554dafda553c20808355b2413efa",
+  "header_version": 2,
+  "page_size": 4096,
+  "kernel_addr": "0x8000",
+  "ramdisk_addr": "0x1000000",
+  "second_addr": "0x0",
+  "tags_addr": "0x100",
+  "dtb_addr": "0x1f00000",
+  "os_version": "0x200001a1",
+  "kernel_size": 18878970,
+  "kernel_sha256": "f9cd645536af90989765d4dd6ac5b42bc38d76818c68bbc02ac5ceea067e4d04",
+  "ramdisk_size": 17977048,
+  "ramdisk_format": "gzip",
+  "ramdisk_sha256": "8e4b0941517623bf43d4b4a886dcce0783cd3ff062238a9247754e35b1e5efde",
+  "dtb_size": 129556,
+  "dtb_sha256": "4c5f218680409c4e9061f70270f8fb8d676a093a08c227a112c3bc8fc5179c49",
+  "cmdline": "console=ttyMSM0,115200n8 rdinit=/init raid=noautodetect clk_ignore_unused panic=10 lsm=landlock,lockdown,yama,loadpin,safesetid,selinux,ipe,bpf androidboot.hardware=tb371fc androidboot.fstab_suffix=tb371fc androidboot.boot_devices=soc@0/1d84000.ufshc androidboot.usbcontroller=a600000.usb androidboot.slot_suffix=_a androidboot.verifiedbootstate=orange qcom_wdt.arm_at_probe=1 watchdog.open_timeout=1120 firmware_class.path=/vendor/firmware drm_kms_helper.fbdev_emulation=0 loop.max_loop=64",
+  "entry_count": 243,
+  "module_count": 145,
+  "missing_required_entries": []
+}

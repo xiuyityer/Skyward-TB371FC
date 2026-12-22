@@ -1,0 +1,64 @@
+# Lenovo TB371FC (SM8250) — ACK 6.18.65 专属 Skyward 设备配置
+# 上游 Skyward 基线提交: 99785c206255ca791ecbda7babbb6be8f42b0d2b
+# 适配补丁已直接合入仓库 crates/。
+#
+# 注意：
+# - 本机为非 GKI boot header v2（无 vendor_boot / init_boot），核心 6.18 驱动
+#   由 skyward/init-stage0.sh 在进入 recovery 用户态之前从 ramdisk 加载。
+# - TB371FC 为平板，无 qcom-haptics 振动马达，故不配置 [haptics]。
+# - 物理 DSI-1 输出为 2944x1840 横屏，而 nt36523_ts 上报 18400x29440 竖屏
+#   坐标；[touch].rotation 按 v12 实机反馈从 90 改为 270。
+
+[device]
+codename = "tb371fc"
+brand = "Lenovo"
+model = "Lenovo TB371FC"
+ab = true
+soc = { hans = "Qualcomm® SM8250", hant = "Qualcomm® SM8250", en = "Qualcomm® SM8250" }
+os_version_prop = "ro.build.display.id"
+
+[display]
+# panel-novatek-nt36523.c: hdisplay=2944, vdisplay=1840, 274mm x 171mm (~12.7 in)
+# 60 / 120 / 144 Hz；锁定 120 Hz 以平衡平板流畅度与 CPU dumb-buffer 软渲染开销。
+width = 2944
+height = 1840
+density = 340
+diagonal = 12.7
+corner_radius = 0
+refresh_hz = 120
+
+[modules]
+# 关键驱动（ktz8866、nt36523 面板与触控、mm8013、rtc-pm8xxx、pm8150b、
+# ps5169、ath11k_pci、adsp）已在 stage-0 initramfs 中按顺序加载。
+# Skyward 的 vendor_boot 名称映射到 ramdisk 的 /lib/modules。
+sources = ["vendor_boot"]
+load = []
+
+[touch]
+# 实机 dmesg: [NVT-ts-spi] abs=18400x29440 (竖屏)，DRM DSI-1 为 2944x1840 (横屏)。
+# v13 实机确认菜单点按、进入和返回正常。
+rotation = 270
+
+[wlan]
+# 主线 ath11k_pci 已由 stage-0 从 /lib/firmware/ath11k/QCA6390/hw2.0/ 加载并创建
+# wlan0；主线驱动无高通下游 /sys/kernel/cnss/fs_ready。
+modules = []
+writes = []
+firmware = []
+interface = "wlan0"
+supplicant = "/vendor/bin/hw/wpa_supplicant"
+libraries = ["/vendor/lib64", "/skyward/wlan-lib", "/apex/com.android.vndk.v30/lib64", "/system/lib64", "/mnt/system/system/lib64", "/system_ext/lib64", "/apex/com.android.i18n/lib64"]
+service = "android.hardware.wifi.supplicant.ISupplicant/default"
+probe = "http://connect.rom.miui.com/generate_204"
+
+[backup]
+# 仅列出 SM8250 常见校准与身份分区；实机验收前禁止依赖未验证的恢复路径。
+efs = ["modemst1", "modemst2", "fsg", "persist"]
+data_skipped = []
+
+[[service]]
+path = "/system_ext/bin/hwservicemanager"
+user = "system"
+groups = ["system", "readproc"]
+ready_property = "hwservicemanager.ready"
+libraries = ["/system/lib64", "/system_ext/lib64", "/mnt/system/system/lib64", "/apex/com.android.i18n/lib64"]

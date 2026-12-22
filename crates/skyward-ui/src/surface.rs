@@ -199,6 +199,45 @@ mod tests {
     }
 }
 
+/// Select the mode at the preferred size matching `refresh_hz` if given
+/// and available, otherwise fall back to the highest refresh rate at that
+/// size. Returns the index into `modes` (which are `(w, h, vrefresh)`).
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn pick_mode_index(modes: &[(u32, u32, u32)], preferred_idx: usize, refresh_hz: Option<u32>) -> usize {
+    let preferred_size = (modes[preferred_idx].0, modes[preferred_idx].1);
+    if let Some(target) = refresh_hz
+        && let Some((idx, _)) = modes
+            .iter()
+            .enumerate()
+            .find(|(_, m)| (m.0, m.1) == preferred_size && m.2 == target)
+    {
+        return idx;
+    }
+    modes
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| (m.0, m.1) == preferred_size)
+        .rev()
+        .max_by_key(|(_, m)| m.2)
+        .map(|(i, _)| i)
+        .unwrap_or(preferred_idx)
+}
+
+#[cfg(test)]
+mod mode_tests {
+    use super::pick_mode_index;
+
+    #[test]
+    fn picks_requested_refresh_or_falls_back_to_fastest() {
+        // TB371FC 2944x1840 exposes 60, 120 and 144 Hz modes.
+        let modes = [(2944, 1840, 120), (2944, 1840, 60), (2944, 1840, 144)];
+        assert_eq!(pick_mode_index(&modes, 0, Some(120)), 0);
+        assert_eq!(pick_mode_index(&modes, 0, Some(60)), 1);
+        assert_eq!(pick_mode_index(&modes, 0, Some(90)), 2, "missing rate falls back to fastest");
+        assert_eq!(pick_mode_index(&modes, 0, None), 2, "unset keeps existing fastest policy");
+    }
+}
+
 #[cfg(target_os = "android")]
 pub mod kms {
     use super::*;
@@ -515,7 +554,7 @@ pub mod kms {
     }
 
     impl KmsSurface {
-        pub fn open(path: &str) -> Result<Self> {
+        pub fn open(path: &str, refresh_hz: Option<u32>) -> Result<Self> {
             let card = open_card(path)?;
             let res = card.resource_handles().context("read KMS resources")?;
 
@@ -528,21 +567,21 @@ pub mod kms {
                 }
             }
             let conn = panel.ok_or_else(|| anyhow!("no connected built-in panel"))?;
-            let preferred = conn
+            let preferred_idx = conn
                 .modes()
                 .iter()
-                .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
+                .position(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
                 .ok_or_else(|| anyhow!("the panel reports no preferred mode"))?;
-            // The fastest refresh at the preferred size, the first listed among
-            // equals: Android scrolls at it, and the 13 Ultra's touch reports
-            // come at the same 120 Hz.
-            let mode = *conn
+            let preferred = &conn.modes()[preferred_idx];
+            // Pick the configured refresh rate at the preferred size when
+            // offered (e.g. 120 Hz on a 60/120/144 Hz panel), otherwise fall
+            // back to the fastest refresh at that size.
+            let mode_specs: Vec<(u32, u32, u32)> = conn
                 .modes()
                 .iter()
-                .filter(|m| m.size() == preferred.size())
-                .rev()
-                .max_by_key(|m| m.vrefresh())
-                .expect("the preferred mode itself has the preferred size");
+                .map(|m| (u32::from(m.size().0), u32::from(m.size().1), m.vrefresh()))
+                .collect();
+            let mode = conn.modes()[pick_mode_index(&mode_specs, preferred_idx, refresh_hz)];
             let (w, h) = (mode.size().0 as u32, mode.size().1 as u32);
 
             // The CRTC already driving the panel, or the first one an

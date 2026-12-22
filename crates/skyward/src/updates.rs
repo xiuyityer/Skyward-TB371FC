@@ -436,6 +436,12 @@ fn write(path: &Path, codename: &str, tell: &dyn Fn(Event)) -> End {
         let image = upgrade::unzip(path)?;
         upgrade::check(&image, codename)?;
         let next = skyward_vab::boot::next_slot().context("ask which slot starts next")?;
+        // The TB371FC kernel command line targets A. Leave the rescue slot alone.
+        if codename == "tb371fc" {
+            anyhow::ensure!(next == Slot::A, "TB371FC requires slot A");
+            anyhow::ensure!(image.len() == 104_857_600, "unexpected TB371FC recovery size");
+            return Ok((image, vec![Slot::A]));
+        }
         Ok((image, upgrade::slots(dir, next)?))
     };
     let (image, slots) = match ready() {

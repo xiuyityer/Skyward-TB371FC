@@ -459,7 +459,26 @@ fn command(s: &Service, who: &Credentials, given: &Given, handed: &[(String, Own
         }
     }
     if !libraries.is_empty() {
-        cmd.env(LIBRARY_PATH, libraries.join(":"));
+        // The TB371FC vendor image mixes VNDK 30 services and system-era KeyMint.
+        // Keep libc++ consistent with recovery liblog without replacing libraries globally.
+        if skyward_sys::prop("ro.product.device").as_deref() == Some("tb371fc") {
+            let extra: &[&str] = match s.path.as_str() {
+                "/vendor/bin/ssgtzd" | "/vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti"
+                | "/vendor/bin/hw/android.hardware.boot@1.1-service" => {
+                    &["/skyward/wlan-lib", "/vendor/lib64", "/apex/com.android.vndk.v30/lib64"]
+                }
+                "/vendor/bin/hw/android.hardware.security.keymint-service" => {
+                    &["/skyward/wlan-lib", "/vendor/lib64/tb371fc-soft-security", "/system/lib64", "/vendor/lib64", "/mnt/system/system/lib64"]
+                }
+                _ => &[],
+            };
+            libraries.splice(0..0, extra.iter().map(|s| s.to_string()));
+        }
+        let mut search = libraries.join(":");
+        if std::path::Path::new("/apex/com.android.i18n/lib64/libandroidicu.so").is_file() {
+            search.push_str(":/apex/com.android.i18n/lib64");
+        }
+        cmd.env(LIBRARY_PATH, search);
     }
     for (variable, socket) in handed {
         cmd.env(variable, socket.as_raw_fd().to_string());

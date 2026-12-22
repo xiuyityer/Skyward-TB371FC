@@ -619,7 +619,42 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     for line in keys::describe(&steps) {
         skyward_sys::kmsg(&format!("for the phone's keys: {}", line.replace("\n  ", ", ")))?;
     }
+    // The device WLUN can remain asleep when only the UFS controller is awake.
+    // Keep both devices active during listener startup, then restore their policy.
+    struct Wake(Vec<PathBuf>);
+    impl Drop for Wake {
+        fn drop(&mut self) {
+            for path in self.0.iter().rev() {
+                if let Err(e) = std::fs::write(path, "auto") {
+                    let _ = skyward_sys::kmsg(&format!("restore {}: {e}", path.display()));
+                }
+            }
+        }
+    }
+    let mut wake = Wake(Vec::new());
+    if cfg.device.codename == "tb371fc" && Path::new("/vendor/bin/qseecomd").is_file() {
+        let status = std::process::Command::new("/bin/busybox")
+            .args(["sh", "/skyward/prepare-vendor.sh"])
+            .status()
+            .context("prepare TB371FC vendor services")?;
+        anyhow::ensure!(status.success(), "vendor listeners deferred: preparation {status}");
+        for dev in ["/sys/class/scsi_device/0:0:0:49488/device", "/sys/block/sda/device"] {
+            let power = Path::new(dev).join("power");
+            let path = power.join("control");
+            match std::fs::read_to_string(&path)?.trim() {
+                "on" => {}
+                "auto" => {
+                    std::fs::write(&path, "on")?;
+                    wake.0.push(path);
+                }
+                _ => anyhow::bail!("unexpected power policy for {dev}"),
+            }
+            anyhow::ensure!(std::fs::read_to_string(power.join("runtime_status"))?.trim() == "active", "{dev} suspended");
+        }
+        skyward_sys::kmsg("TB371FC vendor prerequisites ready, UFS active")?;
+    }
     keys::start(&steps, &module_folders(cfg)?)?;
+    drop(wake);
     agree_on_the_notes_key(&registering)
 }
 

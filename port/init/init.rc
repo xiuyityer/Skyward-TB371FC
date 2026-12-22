@@ -1,0 +1,81 @@
+# TB371FC ACK 6.18.65 最小自建 Skyward recovery 主 init 脚本
+# 安装路径: /system/etc/init/hw/init.rc
+# Android init 会自动加载 /system/etc/init/*.rc（包含 servicemanager.rc、logd.rc、adbd.rc、
+# skyward-usb.rc 与 skyward-pack 注入的 skyward-mtp.rc）。
+
+on early-init
+    export PATH /sbin:/system/bin:/vendor/bin:/bin
+    export LD_LIBRARY_PATH /system/lib64:/vendor/lib64
+    export TMPDIR /tmp
+    export ANDROID_ROOT /system
+    export ANDROID_DATA /data
+    export EXTERNAL_STORAGE /sdcard
+
+    mkdir /dev/socket 0755 root root
+    mkdir /tmp 0755 root root
+    mount tmpfs tmpfs /tmp mode=0755
+    mount debugfs debugfs /sys/kernel/debug mode=0755
+    symlink /proc/self/fd /dev/fd
+
+    # 确保早期设备节点（/dev/dri/card0、/dev/input/*、/dev/block/by-name/*）及时创建
+    start ueventd
+
+on init
+    mkdir /dev/binderfs 0755 root root
+    mount binder binder /dev/binderfs stats=global
+    chmod 0666 /dev/binderfs/binder
+    chmod 0666 /dev/binderfs/hwbinder
+    chmod 0666 /dev/binderfs/vndbinder
+    symlink /dev/binderfs/binder /dev/binder
+    symlink /dev/binderfs/hwbinder /dev/hwbinder
+    symlink /dev/binderfs/vndbinder /dev/vndbinder
+
+    mkdir /skyward/run 0755 root root
+    mkdir /mnt/system 0755 root root
+    mkdir /mnt/vendor 0755 root root
+    mkdir /mnt/product 0755 root root
+    mkdir /mnt/system_ext 0755 root root
+    mkdir /mnt/odm 0755 root root
+
+    setprop ro.boot.hardware tb371fc
+    setprop sys.usb.controller a600000.usb
+    setprop sys.usb.configfs 1
+    setprop sys.usb.config_disable 0
+
+    write /proc/sys/kernel/panic_on_oops 1
+
+on late-init
+    trigger early-fs
+    trigger fs
+    trigger post-fs
+    trigger late-fs
+    trigger post-fs-data
+    trigger boot
+
+on fs
+    start servicemanager
+    wait /dev/dri/card0 5
+    wait /dev/block/by-name/metadata 5
+
+on boot
+    ifup lo
+    hostname localhost
+    domainname localdomain
+    class_start core
+    class_start default
+    start recovery
+
+service ueventd /system/bin/ueventd
+    user root
+    class core
+    critical
+    seclabel u:r:ueventd:s0
+    shutdown critical
+
+service recovery /system/bin/recovery
+    user root
+    socket recovery stream 0600 system system
+    seclabel u:r:recovery:s0
+    setenv PATH /sbin:/system/bin:/vendor/bin:/bin
+    setenv LD_LIBRARY_PATH /system/lib64:/vendor/lib64
+    critical

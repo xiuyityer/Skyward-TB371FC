@@ -5,7 +5,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 
 /// Where GitHub answers which release of Skyward is the newest.
-pub const LATEST: &str = "https://api.github.com/repos/kirklin/skyward/releases/latest";
+pub const LATEST: &str = "https://api.github.com/repos/xiuyityer/Skyward-TB371FC/releases/latest";
 
 /// The version of GitHub's API the answer is read as.
 const API_VERSION: &str = "2022-11-28";
@@ -146,6 +146,25 @@ fn refusal(status: ureq::http::StatusCode, body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tb371fc_channel_accepts_only_matching_assets() {
+        assert_eq!(LATEST, "https://api.github.com/repos/xiuyityer/Skyward-TB371FC/releases/latest");
+        let mut release = serde_json::json!({"tag_name":"v0.6.3", "assets":[]});
+        assert!(newest(&release.to_string(), "tb371fc", "0.6.2").unwrap().build.is_none());
+        release["assets"] = serde_json::json!([{
+            "name":"skyward-v0.6.3-tb371fc-c17.zip", "size":123,
+            "url":"https://api.github.com/repos/xiuyityer/Skyward-TB371FC/releases/assets/42",
+            "browser_download_url":"https://github.com/xiuyityer/Skyward-TB371FC/releases/download/v0.6.3/skyward-v0.6.3-tb371fc-c17.zip",
+            "digest":format!("sha256:{}", "ab".repeat(32))
+        }]);
+        let answer = release.to_string();
+        let update = newest(&answer, "tb371fc", "0.6.2").unwrap();
+        assert!(update.newer && update.build.is_some());
+        assert!(!newest(&answer, "tb371fc", "0.6.3").unwrap().newer);
+        assert!(newest(&answer, "spinel", "0.6.2").unwrap().build.is_none());
+        assert!(newest(&answer.replace("sha256:", "invalid:"), "tb371fc", "0.6.2").is_err());
+    }
 
     /// What GitHub answered of the newest release on 2026-11-07, with the
     /// parts that do not matter here left out.
