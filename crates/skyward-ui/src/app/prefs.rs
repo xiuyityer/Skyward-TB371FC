@@ -449,8 +449,7 @@ mod tests {
     fn the_file_transfer_switch_has_the_runtime_follow_it() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
-        assert!(!app.state.file_transfer);
-        app.state.file_transfer = true;
+        assert!(app.state.file_transfer, "on until turned off");
         let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer));
         if y > H as f32 * 0.9 {
             scroll_to(&mut app, &f, y - H as f32 * 0.8, 0);
@@ -466,9 +465,7 @@ mod tests {
     fn the_adb_switch_has_the_runtime_follow_it_and_leaves_file_transfer_alone() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
-        assert!(!app.state.adb && !app.state.file_transfer);
-        app.state.adb = true;
-        app.state.file_transfer = true;
+        assert!(app.state.adb && app.state.file_transfer, "on until turned off");
         let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::Adb));
         if y > H as f32 * 0.9 {
             scroll_to(&mut app, &f, y - H as f32 * 0.8, 0);

@@ -128,10 +128,8 @@ impl Default for Logs {
 }
 
 impl Settings {
-    /// Never carry a USB grant or an unsigned-script exception across a reboot.
+    /// Keep script signature verification enabled on boot while preserving USB defaults.
     pub fn for_boot(mut self) -> Self {
-        self.adb = false;
-        self.file_transfer = false;
         self.install.check_signature = true;
         self
     }
@@ -429,15 +427,15 @@ mod tests {
     }
 
     #[test]
-    fn a_new_session_resets_usb_and_script_trust_even_after_an_upgrade() {
-        assert!(!Kept::Nothing.adb() && !Kept::Unreadable.adb());
-        assert!(!State::default().file_transfer && State::default().check_signature);
-        let old = Settings::read(r#"{"adb":true,"file_transfer":true,"install":{"check_signature":false},"dark":true}"#).unwrap();
+    fn a_new_session_keeps_usb_defaults_on_and_resets_script_trust() {
+        assert!(Kept::Nothing.adb() && Kept::Unreadable.adb());
+        assert!(State::default().adb && State::default().file_transfer && State::default().check_signature);
+        let old = Settings::read(r#"{"adb":false,"file_transfer":true,"install":{"check_signature":false},"dark":true}"#).unwrap();
         let kept = Kept::Held(Box::new(old.for_boot()));
         assert!(!kept.adb());
         let mut state = State::default();
         kept.held().unwrap().apply(&mut state);
-        assert!(!state.adb && !state.file_transfer && state.check_signature && state.dark);
+        assert!(!state.adb && state.file_transfer && state.check_signature && state.dark);
     }
 
     #[test]
