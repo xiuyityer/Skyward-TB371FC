@@ -35,3 +35,13 @@ if '--root_seclabel' in (root / 'scripts/build-base-ramdisk.py').read_text():
     raise SystemExit('do not request a root ADB label')
 if 'diag/observe.sh' in (root / 'diag/build.sh').read_text():
     raise SystemExit('the standard image must not inject a USB console')
+
+# The recovery client may ask init to start only these installed executables.
+hal = (root / 'init/skyward-hal.rc').read_text()
+client = (root.parent / 'crates/skyward/src/services.rs').read_text()
+services = re.findall(r'^service (sky-[a-z]+) (\S+)$', hal, re.M)
+mapping = re.findall(r'"(/[^"]+)" => Some\("(sky-[a-z]+)"\)', client)
+if len(services) != 6 or sorted(services) != sorted((name, path) for path, name in mapping):
+    raise SystemExit("HAL declarations must match the six client paths")
+if hal.count('    disabled\n') != len(services) or re.search(r'^\s*(?:seclabel|on|capabilities)\b', hal, re.M):
+    raise SystemExit("HALs require explicit start and executable-based transitions")

@@ -404,6 +404,9 @@ def main() -> int:
     for lib, src in sorted(adbd_libs.items()):
         if args.adbd_root not in src.parents and lib not in BOOTSTRAP_LIBS and lib not in sys_libs:
             sys_libs[lib] = src
+    # Keep the matching system SSL and crypto libraries together for init-managed services.
+    for name in ("libssl.so", "libcrypto.so", "libnetd_client.so"):
+        sys_libs[name] = sys_dir / "lib64" / name
     for lib, src in sorted(sys_libs.items()):
         if lib in BOOTSTRAP_LIBS:
             continue
@@ -426,6 +429,10 @@ def main() -> int:
     # Init configs and default props
     c.add_file("prop.default", args.prop_default.read_bytes(), mode=0o644)
     c.add_file("system/etc/init/hw/init.rc", args.init_rc.read_bytes(), mode=0o644)
+    hal = (Path(__file__).resolve().parents[1] / "init/skyward-hal.rc").read_bytes()
+    c.add_file("system/etc/init/skyward-hal.rc", hal, mode=0o644)
+    controls = b"".join(b"ctl.start$" + name + b" u:object_r:skyward_service_start_prop:s0 exact string\n"
+                        for name in re.findall(rb"^service (sky-[a-z]+) ", hal, re.M))
     c.add_file("system/etc/init/adbd.rc", ADBD_RC.encode("utf-8"), mode=0o644)
     c.add_file("system/etc/init/servicemanager.rc", SERVICEMANAGER_RC.encode("utf-8"), mode=0o644)
     c.add_file("system/etc/init/logd.rc", LOGD_RC.encode("utf-8"), mode=0o644)
@@ -448,7 +455,10 @@ def main() -> int:
     for name in SELINUX_PLAT_KEEP:
         src = sys_dir / "etc" / "selinux" / name
         if src.is_file():
-            c.add_file(f"system/etc/selinux/{name}", src.read_bytes(), mode=0o644)
+            data = src.read_bytes()
+            if name == "plat_property_contexts":
+                data += b"\n" + controls
+            c.add_file(f"system/etc/selinux/{name}", data, mode=0o644)
     c.add_file(
         "system_ext/etc/selinux/system_ext_file_contexts",
         (args.sys_root / "system_ext/etc/selinux/system_ext_file_contexts").read_bytes(),

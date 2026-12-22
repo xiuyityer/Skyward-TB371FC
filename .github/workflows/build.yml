@@ -8,6 +8,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 port/tests/check-init.py
+      - run: bash -n port/release/assemble.sh
+      - name: Verify the local source kit
+        run: |
+          python3 port/release/kit.py
+          unzip -q out/tb371fc-local-builder-*.zip -d "$RUNNER_TEMP/skyward"
+          cd "$RUNNER_TEMP/skyward"
+          sha256sum -c --quiet SHA256SUMS
+          python3 port/tests/check-init.py
       - run: bash -n port/diag/build.sh
       - run: bash -n port/diag/policy.sh
       - run: cargo test --locked -p skyward-ui --lib settings::tests

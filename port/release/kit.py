@@ -13,7 +13,7 @@ resources/fonts/KirkMono-OFL.txt
 crates/skyward-pack/src/mtp.rc crates/skyward-pack/src/task_profiles.json
 port/README.md port/devices/tb371fc.toml port/diag/build.sh port/diag/policy.sh
 port/init/init-stage0.sh port/init/init.rc port/init/prepare-vendor.sh
-port/init/prop.default port/init/reboot port/init/skyward-usb.rc
+port/init/prop.default port/init/reboot port/init/skyward-usb.rc port/init/skyward-hal.rc
 port/scripts/build-base-ramdisk.py port/sepolicy/skyward-recovery.cil
 port/tests/check-image.py port/tests/check-init.py
 port/release/assemble.sh port/release/README.md

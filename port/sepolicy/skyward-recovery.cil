@@ -60,3 +60,33 @@
 
 ; init's wait for /dev/dri/card0 needs stat only.
 (allow init graphics_device (chr_file (getattr)))
+
+; Only fixed hardware service names may be started by the recovery client.
+(type skyward_service_start_prop)
+(roletype object_r skyward_service_start_prop)
+(typeattributeset property_type (skyward_service_start_prop))
+(typeattributeset system_property_type (skyward_service_start_prop))
+(typeattributeset system_internal_property_type (skyward_service_start_prop))
+(allow recovery skyward_service_start_prop (property_service (set)))
+(allow recovery property_socket (sock_file (write)))
+(allow recovery init (unix_stream_socket (connectto)))
+(typeattributeset halclientdomain (recovery))
+(typeattributeset hal_keymint_client (recovery))
+(typeattributeset hal_gatekeeper_client (recovery))
+(typeattributeset hal_bootctl_client (recovery))
+(allow recovery hal_keymint_service (service_manager (find)))
+(allow recovery hal_gatekeeper_hwservice (hwservice_manager (find)))
+(allow recovery hal_bootctl_hwservice (hwservice_manager (find)))
+(allow tee rootfs (file (read getattr open map execute)))
+(allow vendor_ssgtzd rootfs (file (read getattr open map execute)))
+(allow hal_keymaster_default rootfs (file (read getattr open map execute)))
+(allow hwservicemanager rootfs (file (read getattr open map execute)))
+(allow vendor_hal_gatekeeper_qti rootfs (file (read getattr open map execute)))
+(allow hal_bootctl_default rootfs (file (read getattr open map execute)))
+(allow hwservicemanager rootfs (dir (open read)))
+(typeattributeset hal_keymint_server (hal_keymaster_default))
+(typeattributeset hal_keymint (hal_keymaster_default))
+; The installed KeyMint executable also publishes these two AIDL interfaces.
+(allow hal_keymaster_default hal_secureclock_service (service_manager (add find)))
+(allow hal_keymaster_default hal_sharedsecret_service (service_manager (add find)))
+(allow vendor_hal_gatekeeper_qti ion_device (chr_file (open read ioctl)))

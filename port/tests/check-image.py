@@ -42,6 +42,14 @@ while True:
     i = (i + fields[6] + 3) & ~3
 
 # Context files and compiled policy must originate from the same ROM.
+require(files['system/etc/init/hw/init.rc'] == (root/'init/init.rc').read_bytes(), 'unexpected init actions')
+hal = (root/'init/skyward-hal.rc').read_bytes()
+require(files['system/etc/init/skyward-hal.rc'] == hal, 'unexpected HAL definitions')
+names = re.findall(rb'^service (sky-[a-z]+) ', hal, re.M)
+controls = [line for line in files['system/etc/selinux/plat_property_contexts'].splitlines()
+            if b'skyward_service_start_prop' in line]
+require(controls == [b'ctl.start$' + name + b' u:object_r:skyward_service_start_prop:s0 exact string'
+                     for name in names], 'unexpected HAL control properties')
 inputs = ["plat_sepolicy", "system_ext_sepolicy", "product_sepolicy", "plat_pub_versioned",
           "30.0", "30.0.compat", "vendor_sepolicy"]
 sources = [root/'c17-cil'/(name+'.cil') for name in inputs] + [root/'sepolicy/skyward-recovery.cil']

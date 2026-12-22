@@ -47,6 +47,37 @@ const WAITING_CALLERS: libc::c_int = 1 << 30;
 /// from.
 const LIBRARY_PATH: &str = "LD_LIBRARY_PATH";
 
+/// These services use the installed executable labels. Only init may make
+/// the transition into a HAL server domain on the matched TB371FC image.
+fn init_service(path: &str) -> Option<&'static str> {
+    match path {
+        "/vendor/bin/qseecomd" => Some("sky-qsee"),
+        "/vendor/bin/ssgtzd" => Some("sky-ssg"),
+        "/vendor/bin/hw/android.hardware.security.keymint-service" => Some("sky-km"),
+        "/system_ext/bin/hwservicemanager" => Some("sky-hsm"),
+        "/vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti" => Some("sky-gk"),
+        "/vendor/bin/hw/android.hardware.boot@1.1-service" => Some("sky-boot"),
+        _ => None,
+    }
+}
+
+fn start_with_init(s: &Service, name: &str) -> Result<()> {
+    ensure!(!s.oneshot && s.args.is_empty(), "unexpected arguments or lifetime for {name}");
+    let state = format!("init.svc.{name}");
+    if skyward_sys::prop(&state).as_deref() != Some("running") {
+        skyward_sys::set_prop("ctl.start", name)?;
+        skyward_sys::wait_prop(&state, "running", READY_TIMEOUT)?;
+    }
+    ready(s)?;
+    ensure!(skyward_sys::prop(&state).as_deref() == Some("running"), "{name} stopped during startup");
+    if let Some(pid) = running(&s.path) {
+        if let Ok(label) = fs::read_to_string(format!("/proc/{pid}/attr/current")) {
+            let _ = skyward_sys::kmsg(&format!("init started {name} {}", label.trim_end_matches('\0')));
+        }
+    }
+    Ok(())
+}
+
 /// Keep each program running, one thread per program: start it, and start
 /// it again whenever it exits. They are started in the order they are
 /// given, and one that says what it will be ready with holds up those
@@ -63,6 +94,17 @@ pub fn start(programs: &[Started], libraries: Option<&Path>) -> Result<()> {
     let known = accounts();
     for program in programs {
         let (s, who, given) = readied(program, libraries, &known)?;
+        if skyward_sys::prop("ro.product.device").as_deref() == Some("tb371fc")
+            && let Some(name) = init_service(&s.path)
+        {
+            // SELinux transitions may put the linker in secure mode, even
+            // when the executable has no file capabilities.
+            if who.uid == 0 || !carries_capabilities(&s.path)? {
+                bring_within_reach(&s)?;
+            }
+            start_with_init(&s, name)?;
+            continue;
+        }
         if s.oneshot {
             let status = to_its_end(&s, &who, &given)?;
             ensure!(status.success(), "{} {} ended: {status}", s.path, s.args.join(" "));

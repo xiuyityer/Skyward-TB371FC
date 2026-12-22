@@ -1,0 +1,39 @@
+# Init resolves the executable labels from the mounted system and vendor.
+
+service sky-qsee /vendor/bin/qseecomd
+    disabled
+    user root
+    group root system drmrpc
+    setenv LD_LIBRARY_PATH /vendor/lib64:/apex/com.android.vndk.v30/lib64:/system/lib64:/system_ext/lib64:/apex/com.android.i18n/lib64
+
+service sky-ssg /vendor/bin/ssgtzd
+    disabled
+    user system
+    group system
+    setenv LD_LIBRARY_PATH /skyward/wlan-lib:/vendor/lib64:/apex/com.android.vndk.v30/lib64:/system/lib64:/system_ext/lib64:/apex/com.android.i18n/lib64
+    socket ssgtzd stream 0660 system inet
+    socket qwes_ipc stream 0660 system inet
+
+service sky-km /vendor/bin/hw/android.hardware.security.keymint-service
+    disabled
+    user nobody
+    group root
+    setenv LD_LIBRARY_PATH /skyward/wlan-lib:/vendor/lib64/tb371fc-soft-security:/system/lib64:/vendor/lib64:/mnt/system/system/lib64:/system_ext/lib64:/apex/com.android.i18n/lib64
+
+service sky-hsm /system_ext/bin/hwservicemanager
+    disabled
+    user system
+    group system readproc
+    setenv LD_LIBRARY_PATH /system/lib64:/system_ext/lib64:/mnt/system/system/lib64:/system_ext/lib64:/apex/com.android.i18n/lib64
+
+service sky-gk /vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti
+    disabled
+    user system
+    group system drmrpc
+    setenv LD_LIBRARY_PATH /skyward/wlan-lib:/vendor/lib64:/apex/com.android.vndk.v30/lib64:/system/lib64:/system_ext/lib64:/apex/com.android.i18n/lib64
+
+service sky-boot /vendor/bin/hw/android.hardware.boot@1.1-service
+    disabled
+    user root
+    group root
+    setenv LD_LIBRARY_PATH /skyward/wlan-lib:/vendor/lib64:/apex/com.android.vndk.v30/lib64:/system/lib64:/system_ext/lib64:/apex/com.android.i18n/lib64
