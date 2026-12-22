@@ -816,10 +816,7 @@ fn recovery() -> Result<()> {
         std::fs::set_permissions(skyward_sys::RUN, std::fs::Permissions::from_mode(0o755))
             .with_context(|| format!("open {} to the recovery's other users", skyward_sys::RUN))?;
         skyward_sys::keep_log(Path::new(skyward_sys::LOG))?;
-        // adb is on unless its switch was turned off: with no settings kept,
-        // or none that can be read, a computer can still look into the
-        // phone. Turned off, adbd is never started, as init starts it only
-        // for a port that offers adb.
+        // USB permissions are scoped to this boot.
         #[cfg(target_os = "android")]
         let kept = settings::read()?;
         #[cfg(target_os = "android")]

@@ -14,7 +14,6 @@ on early-init
     mkdir /dev/socket 0755 root root
     mkdir /tmp 0755 root root
     mount tmpfs tmpfs /tmp mode=0755
-    mount debugfs debugfs /sys/kernel/debug mode=0755
     symlink /proc/self/fd /dev/fd
 
     # 确保早期设备节点（/dev/dri/card0、/dev/input/*、/dev/block/by-name/*）及时创建

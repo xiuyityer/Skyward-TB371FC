@@ -1,6 +1,4 @@
 # TB371FC ACK 6.18.65 最小自建 Skyward recovery 默认属性
-# skyward-pack recovery-v2 会剥离 BUILD_VERSION 键并追加 ro.secure=0 / ro.adb.secure=0 /
-# ro.debuggable=1 / ro.ota.allow_downgrade=true。
 ro.product.device=tb371fc
 ro.product.name=tb371fc
 ro.product.brand=Lenovo
@@ -9,7 +7,7 @@ ro.product.model=Lenovo TB371FC
 ro.hardware=tb371fc
 ro.boot.hardware=tb371fc
 ro.build.display.id=ACK-6.18.65-Skyward
-ro.build.type=userdebug
+ro.build.type=user
 ro.build.version.sdk=37
 ro.build.ab_update=true
 ro.virtual_ab.enabled=false
@@ -17,5 +15,4 @@ ro.frp.pst=/dev/block/by-name/frp
 sys.usb.controller=a600000.usb
 sys.usb.configfs=1
 sys.usb.config_disable=0
-persist.sys.usb.config=adb
 ro.vndk.version=30

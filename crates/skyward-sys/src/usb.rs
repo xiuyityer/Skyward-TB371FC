@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-static ADB: AtomicBool = AtomicBool::new(true);
+static ADB: AtomicBool = AtomicBool::new(false);
 static MTP: AtomicBool = AtomicBool::new(false);
 
 /// What the port offers while nothing else has it.

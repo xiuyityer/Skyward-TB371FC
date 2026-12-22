@@ -8,7 +8,9 @@
 
 这是联想 TB371FC（spinel）的独立 Skyward 移植，面向 ColorOS 17 和 Linux 6.18.65。原作来自 [Kirk Lin 的 Skyward](https://github.com/kirklin/skyward/tree/99785c206255ca791ecbda7babbb6be8f42b0d2b)，酷安 xiuyiqra 维护本机型适配。保留上游历史和许可。2026-12-22 的移植修改已合入 crates，设备配置和打包脚本在 port。
 
-**v0.6.2 仅发布源码。** GitHub 的 Source code 压缩包不能刷入。旧版 v21 仍查询上游，首次切换需安装由本仓库源码构建的版本。测试镜像有免认证 root ADB，SELinux 为 permissive，请仅在可信主机和测试机上使用。不要用于其他型号、B 槽或原厂 4.19 内核环境。
+**上游版本 0.6.1，TB371FC 构建 23，测试中。** 旧 v0.6.2 是移植仓库的历史源码标签。构建 23 起，版本号跟随上游，设备构建序号单独递增。旧 v0.6.2 客户端无法自动切换到较低版本。GitHub 的 Source code 是源码，不能刷入。
+
+当前测试策略仍对 recovery 域启用诊断模式。请勿分发测试镜像或用于其他型号、B 槽、原厂 4.19 内核。ADB 和文件传输在每次启动时关闭，脚本 ZIP 签名校验默认开启。
 
 ## 实机进度
 

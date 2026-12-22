@@ -316,11 +316,12 @@ fn main() -> Result<()> {
                 let updated = replace_rdinit(&img.cmdline(), "/skyward/init-stage0.sh");
                 img.set_cmdline(&updated)?;
             }
-            if let Some(entry) = rd.find(paths::PROP_DEFAULT) {
-                let mut props = without(&entry.data, &BUILD_VERSION);
-                props.extend_from_slice(b"\nro.secure=0\nro.adb.secure=0\nro.debuggable=1\nro.ota.allow_downgrade=true\n");
-                rd.replace(paths::PROP_DEFAULT, props)?;
-            }
+            let entry = rd.find(paths::PROP_DEFAULT).context("missing prop.default in v2 recovery")?;
+            let mut keys = BUILD_VERSION.to_vec();
+            keys.extend(["ro.secure", "ro.adb.secure", "ro.debuggable", "ro.ota.allow_downgrade", "persist.sys.usb.config"]);
+            let mut props = without(&entry.data, &keys);
+            props.extend_from_slice(b"\nro.secure=1\nro.adb.secure=1\nro.debuggable=0\nro.ota.allow_downgrade=false\npersist.sys.usb.config=none\n");
+            rd.replace(paths::PROP_DEFAULT, props)?;
             img.ramdisk = if lz4 { rd.encode()? } else { rd.encode_gzip()? };
             let bytes = img.to_bytes()?;
             let final_bytes = match partition_size {

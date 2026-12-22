@@ -56,7 +56,7 @@ pub struct Settings {
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
-    /// A computer connected over USB gets a root shell over adb.
+    /// Offer the adb interface for this session.
     pub adb: bool,
     /// The WLAN's switch is on, and the WLAN comes on again with the
     /// recovery.
@@ -128,6 +128,14 @@ impl Default for Logs {
 }
 
 impl Settings {
+    /// Never carry a USB grant or an unsigned-script exception across a reboot.
+    pub fn for_boot(mut self) -> Self {
+        self.adb = false;
+        self.file_transfer = false;
+        self.install.check_signature = true;
+        self
+    }
+
     /// The settings `state` holds.
     pub fn of(state: &State) -> Settings {
         Settings {
@@ -421,21 +429,15 @@ mod tests {
     }
 
     #[test]
-    fn adb_is_on_until_its_switch_is_turned_off_and_kept_so() {
-        assert!(State::default().adb && Settings::default().adb, "a recovery starts with adb on");
-        assert!(Kept::Nothing.adb(), "with no settings kept");
-        assert!(Kept::Unreadable.adb(), "and with none that could be read, when a computer may be the only way in");
-        let earlier = Settings::read(r#"{ "file_transfer": false }"#).unwrap();
-        assert!(Kept::Held(Box::new(earlier)).adb(), "a file an earlier version wrote names no adb");
-
-        let off = Settings::of(&State { adb: false, ..State::default() });
-        let json: serde_json::Value = serde_json::from_str(&off.text()).unwrap();
-        assert_eq!((&json["adb"], &json["file_transfer"]), (&serde_json::json!(false), &serde_json::json!(true)), "file transfer keeps its own");
-        let kept = Kept::Held(Box::new(Settings::read(&off.text()).unwrap()));
-        assert!(!kept.adb(), "turned off, it is off at the next start, before the pages are up");
+    fn a_new_session_resets_usb_and_script_trust_even_after_an_upgrade() {
+        assert!(!Kept::Nothing.adb() && !Kept::Unreadable.adb());
+        assert!(!State::default().file_transfer && State::default().check_signature);
+        let old = Settings::read(r#"{"adb":true,"file_transfer":true,"install":{"check_signature":false},"dark":true}"#).unwrap();
+        let kept = Kept::Held(Box::new(old.for_boot()));
+        assert!(!kept.adb());
         let mut state = State::default();
         kept.held().unwrap().apply(&mut state);
-        assert!(!state.adb && state.file_transfer, "and the switch shows it");
+        assert!(!state.adb && !state.file_transfer && state.check_signature && state.dark);
     }
 
     #[test]

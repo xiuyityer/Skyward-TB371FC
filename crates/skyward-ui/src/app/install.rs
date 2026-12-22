@@ -735,10 +735,12 @@ mod tests {
     }
 
     #[test]
-    fn the_install_page_offers_to_check_a_zips_signature_off_until_turned_on() {
+    fn the_install_page_checks_a_zips_signature_by_default() {
         let (f, i) = (fonts(), info());
         let mut app = opened(Screen::Install, &f, &i);
         assert!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::Toggle(Switch::Signature)), "on any phone");
+        assert!(app.state.check_signature);
+        tap(&mut app, &f, &i, Action::Toggle(Switch::Signature));
         assert!(!app.state.check_signature);
         tap(&mut app, &f, &i, Action::Toggle(Switch::Signature));
         assert!(app.state.check_signature);

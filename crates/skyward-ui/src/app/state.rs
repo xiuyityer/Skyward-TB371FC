@@ -52,7 +52,7 @@ pub struct State {
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
-    /// A computer connected over USB gets a root shell over adb.
+    /// Offer the adb interface for this session.
     pub adb: bool,
     pub reboot: usize,
     /// What the wipe page has chosen, by place in [`WIPES`].
@@ -281,8 +281,8 @@ impl Default for State {
             now: 0,
             vibrate: true,
             vibration: SLIDER_START,
-            file_transfer: true,
-            adb: true,
+            file_transfer: false,
+            adb: false,
             reboot: 0,
             wipe: [false; WIPES.len()],
             keep_backups: true,
@@ -300,7 +300,7 @@ impl Default for State {
             source: Source::Computer,
             package_name: None,
             script_output: Vec::new(),
-            check_signature: false,
+            check_signature: true,
             recovery_partitions: false,
             keep_recovery: true,
             reflash: None,

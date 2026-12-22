@@ -28,3 +28,4 @@ notes/
 *.img.gz
 *.img.zip
 __pycache__/
+/port/c17-cil
