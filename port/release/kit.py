@@ -12,6 +12,8 @@ LICENSE README.md Cargo.toml Cargo.lock rust-toolchain.toml
 resources/fonts/KirkMono-OFL.txt
 crates/skyward-pack/src/mtp.rc crates/skyward-pack/src/task_profiles.json
 port/README.md port/devices/tb371fc.toml port/diag/build.sh port/diag/policy.sh
+port/618-boot-profile.json port/charger-v7.sha256
+port/patches/tb371fc/0021-power-supply-qcom-pm8150b-fix-qc-5v5-and-hvdcp-opts-mask.patch
 port/init/init-stage0.sh port/init/init.rc port/init/prepare-vendor.sh
 port/init/prop.default port/init/reboot port/init/skyward-usb.rc port/init/skyward-hal.rc
 port/scripts/build-base-ramdisk.py port/sepolicy/skyward-recovery.cil

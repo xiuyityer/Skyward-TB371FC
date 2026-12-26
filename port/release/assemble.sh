@@ -14,6 +14,7 @@ sha256sum -c <<'SHA'
 91f87957434d381a03f52c5d8348f22ba676ca6232730b5a106387ba75b18264  resources/fonts/KirkMono-Regular.ttf
 0ddef90648998900175cfdca9a6f087a2544c182f130b0ad4f7e94a03a115e79  resources/fonts/MiSansVF.ttf
 SHA
+(cd port && sha256sum -c charger-v7.sha256)
 bash port/diag/policy.sh
 python3 port/tests/check-init.py
 export CARGO_TARGET_DIR="$PWD/target"
@@ -24,5 +25,5 @@ install -m 755 target/debug/skyward-pack port/out/skyward-pack-host
 install -m 755 target/system-init/aarch64-linux-android/release/system-init port/out/system-init
 bash port/diag/build.sh
 if [[ "$mode" == release ]]; then
-    python3 port/tests/check-image.py port/out/diag-v28/recovery.img
+    python3 port/tests/check-image.py port/out/diag-v59/recovery.img
 fi

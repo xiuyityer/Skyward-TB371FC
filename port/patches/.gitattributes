@@ -1,0 +1,2 @@
+# Preserve the pinned patch bytes and the leading space on unified diff context lines.
+*.patch -text whitespace=-blank-at-eol,-space-before-tab

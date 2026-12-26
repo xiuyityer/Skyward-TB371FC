@@ -619,6 +619,22 @@ ro.vendor.build.security_patch=2026-10-01\nro.vendor.build.security_patch_level=
     }
 
     #[test]
+    fn recovery_v2_keeps_the_base_module_and_inherits_its_load_list() {
+        let charger = "lib/modules/pm8150b/qcom_pm8150b_charger.ko";
+        let load = "lib/modules/pm8150b/modules.load";
+        let mut boot = Ramdisk { entries: Vec::new() };
+        boot.add(charger, 0o644, b"qc4v13".to_vec()).unwrap();
+        boot.add(load, 0o644, b"qcom_pm8150b_charger.ko\n".to_vec()).unwrap();
+        let mut base = Ramdisk { entries: Vec::new() };
+        base.add(charger, 0o644, b"v7".to_vec()).unwrap();
+
+        merge_inherited(&mut base, &boot, &["lib/modules"]);
+        assert_eq!(base.entries.iter().filter(|e| e.name == charger).count(), 1);
+        assert_eq!(base.find(charger).unwrap().data, b"v7");
+        assert_eq!(base.find(load).unwrap().data, boot.find(load).unwrap().data);
+    }
+
+    #[test]
     fn recovery_v2_helpers_replace_rdinit_inherit_and_guard_dev() {
         assert_eq!(
             replace_rdinit("console=ttyMSM0 rdinit=/init androidboot.hardware=tb371fc", "/skyward/init-stage0.sh"),

@@ -1,0 +1,2 @@
+412c85836c6916adec224fd1874bddd6758554c21c719b64b91088e745f7c75c  patches/tb371fc/0021-power-supply-qcom-pm8150b-fix-qc-5v5-and-hvdcp-opts-mask.patch
+d05d11ccbadc7452211c6f21c16e20aeb8eef59e721ef10c74471255434a17e6  inputs/qcom_pm8150b_charger_v25.ko

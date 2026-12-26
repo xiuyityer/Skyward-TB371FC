@@ -312,6 +312,14 @@ class CpioBuilder:
         return raw
 
 
+def add_charger(cpio: CpioBuilder, charger: Path) -> None:
+    # recovery-v2 inherits only missing entries. Keep the boot modules.load
+    # and its original basename so stage-0 loads the replacement exactly once.
+    for directory in ("lib", "lib/modules", "lib/modules/pm8150b"):
+        cpio.add_dir(directory)
+    cpio.add_file("lib/modules/pm8150b/qcom_pm8150b_charger.ko", charger.read_bytes())
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sys-root", type=Path, required=True)
@@ -319,6 +327,7 @@ def main() -> int:
     ap.add_argument("--adbd-root", type=Path, required=True)
     ap.add_argument("--extra-root", type=Path, required=True)
     ap.add_argument("--sepolicy", type=Path, required=True)
+    ap.add_argument("--charger", type=Path, required=True, help="Verified PM8150B v7 module")
     ap.add_argument("--init-rc", type=Path, required=True)
     ap.add_argument("--prop-default", type=Path, required=True)
     ap.add_argument("--skyward-bin", type=Path, required=True)
@@ -356,6 +365,7 @@ def main() -> int:
         sys.exit(f"ERROR: missing ADBD shared libraries: {adbd_missing}")
 
     c = CpioBuilder()
+    add_charger(c, args.charger)
     for d in DIRS:
         mode = 0o777 if d == "tmp" else (0o775 if d == "dev/usb-ffs" else (0o770 if d.startswith("dev/usb-ffs/") else 0o755))
         c.add_dir(d, mode=mode)

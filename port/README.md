@@ -6,6 +6,7 @@
 
 ```sh
 python3 port/tests/check-init.py
+cargo test --locked -p skyward-pack
 cargo test --locked -p skyward-net --lib github::tests
 cargo test --locked -p skyward-install --lib upgrade::tests
 cargo ndk -t arm64-v8a --platform 30 build --locked --release -p skyward
@@ -18,11 +19,26 @@ cp target/system-init/aarch64-linux-android/release/system-init port/out/
 
 组装诊断镜像还需要自行准备同一基线的本地输入。仓库不含私有固件、分区镜像、原始日志或密钥。
 
-- port/inputs/boot_a_qc13_dsi3_perm.img 提供内核、设备树、驱动和固件。脚本按 SHA-256 核对来源。
+- `port/inputs/boot_a_qc13_dsi3.img` 提供 [ACK 6.18.65 #2](618-boot-profile.json) 内核、设备树、驱动和固件。脚本按 SHA-256 核对来源。
+- `port/inputs/qcom_pm8150b_charger_v25.ko` 提供 [PM8150B v7](#pm8150b-v7)。模块和 boot 镜像均只存于本地。
 - port/c17-base/sys 和 vnd 为系统与厂商文件树，同一基线的 CIL 源文件放在 port/c17-cil，输入列表见 diag/policy.sh。
 - port/c17-adbd/extract 和 port/c17-extra 提供 ADB 及依赖。具体清单见 scripts/build-base-ramdisk.py。
 
-编译策略并打包时，先运行 `DIAGNOSTIC=1 bash port/diag/policy.sh`，然后执行 `bash port/diag/build.sh`。输出位于 `port/out/diag-v58`。打包后须执行 `python3 port/tests/check-image.py --diagnostic port/out/diag-v58/recovery.img` 核对内核、USB 默认值、控制属性和更新渠道。检查不替代实机验收与组件许可核对。
+准备好输入后，从仓库根目录执行以下命令。构建脚本会调用 `check-image.py --diagnostic` 核对内核、充电模块和加载清单、USB 默认值、控制属性及更新渠道。通过后，`port/out/diag-v59/` 中的 `SHA256SUMS` 同时记录镜像、boot 输入、补丁和模块的摘要。
+
+```sh
+(cd port && sha256sum -c charger-v7.sha256)
+DIAGNOSTIC=1 bash port/diag/policy.sh
+bash port/diag/build.sh
+```
+
+## PM8150B v7
+
+[0021 补丁](patches/tb371fc/0021-power-supply-qcom-pm8150b-fix-qc-5v5-and-hvdcp-opts-mask.patch) 同步自 TB371FC 内核移植提交 `c8b5a6889fa9f87ce8a81359f74e0d9dc1476cab`。[SHA-256 清单](charger-v7.sha256) 固定补丁原文和 ColorOS 17 V2.5 的 `6.18.65-tb371fc-coloros17` #4 模块。Skyward 直接打包已编译的模块。复核源码时，在匹配的内核树根目录使用 `git apply --check -p0` 检查该补丁，目标为 `drivers/power/supply/qcom_pm8150b_charger.c`，不要叠加到已应用 QC 改动的源码上。
+
+v7 在专用充电口完成 USB 角色释放和 PHY 交接，QC3.0 逐步升压。12 V 档采用 10.5 V 进入、10.0 V 保持的回差，输入限流 1.65 A。认证时为电流采样留出 250 mA 瞬态余量。ColorOS 17 V2.5 配合 MC-208L 原装充电头的 20 W 档已实机验收（`DEVICE_VERIFIED`），记录中未出现跳档或误停。构建 59 的 recovery 仍需单独实测。
+
+`build-base-ramdisk.py` 把 v7 写入 `/lib/modules/pm8150b/qcom_pm8150b_charger.ko`。`skyward-pack recovery-v2` 只继承基础 ramdisk 中缺少的条目，因而保留 #2 的 `modules.load`、SMB1396 PPS 和其余模块。stage-0 按原顺序加载，设备 TOML 无需再声明。输入缺失或摘要不符时应停止打包。若需恢复旧版，请使用构建 58 的源码及其原始输入重新构建。
 
 ## 更新约定
 

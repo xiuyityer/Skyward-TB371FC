@@ -2,6 +2,7 @@
 import argparse
 import gzip
 import hashlib
+import json
 import re
 from pathlib import Path
 import struct
@@ -26,6 +27,9 @@ cmd = data[64:576] + data[608:1632]
 require(b'androidboot.slot_suffix=_a' in cmd and b'androidboot.hardware=tb371fc' in cmd, 'wrong target')
 require(b'permissive' not in cmd and b'selinux=0' not in cmd and b'enforcing=0' not in cmd, 'insecure command line')
 kernel, _, size = struct.unpack_from('<III', data, 8)
+profile = json.loads((root/'618-boot-profile.json').read_text())
+require(hashlib.sha256(data[page:page+kernel]).hexdigest() == profile['kernel_sha256'],
+        'unexpected TB371FC kernel for the PM8150B module')
 offset = page + ((kernel + page - 1) // page) * page
 ramdisk = gzip.decompress(data[offset:offset + size])
 files = {}
@@ -40,6 +44,18 @@ while True:
     require(name not in files and i + fields[6] <= len(ramdisk), 'duplicate or truncated entry')
     files[name] = ramdisk[i:i+fields[6]]
     i = (i + fields[6] + 3) & ~3
+
+# Check the actual merged ramdisk, including the list consumed by stage-0.
+pins = {path: digest for digest, path in
+        (line.split() for line in (root/'charger-v7.sha256').read_text().splitlines())}
+pmic = 'lib/modules/pm8150b/'
+charger = 'qcom_pm8150b_charger.ko'
+require(hashlib.sha256(files.get(pmic+charger, b'')).hexdigest() == pins['inputs/qcom_pm8150b_charger_v25.ko'],
+        'missing or incorrect PM8150B v7 charger')
+load = files.get(pmic+'modules.load', b'')
+require(load.endswith(b'\n') and load.split(b'\n').count(charger.encode()) == 1,
+        'stage-0 must load the PM8150B charger exactly once')
+require(files.get(pmic+'tb371fc_smb1396_pps.ko'), 'missing SMB1396 PPS module')
 
 # Context files and compiled policy must originate from the same ROM.
 require(files['system/etc/init/hw/init.rc'] == (root/'init/init.rc').read_bytes(), 'unexpected init actions')
