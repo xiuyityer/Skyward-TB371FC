@@ -104,6 +104,7 @@ DIRS = [
     "second_stage_resources",
     "sideload",
     "skyward",
+    "skyward/modules",
     "skyward/wlan-lib",
     "skyward/run",
     "sys",
@@ -328,6 +329,12 @@ def main() -> int:
     ap.add_argument("--extra-root", type=Path, required=True)
     ap.add_argument("--sepolicy", type=Path, required=True)
     ap.add_argument("--charger", type=Path, required=True, help="Verified PM8150B v7 module")
+    ap.add_argument(
+        "--vendor-modules-dir",
+        type=Path,
+        default=None,
+        help="Optional directory containing matched #2 kernel tb371fc_qseecom_compat.ko and sg.ko",
+    )
     ap.add_argument("--init-rc", type=Path, required=True)
     ap.add_argument("--prop-default", type=Path, required=True)
     ap.add_argument("--skyward-bin", type=Path, required=True)
@@ -385,6 +392,19 @@ def main() -> int:
     )
     c.add_file("system/bin/reboot", (Path(__file__).resolve().parents[1] / "init/reboot").read_bytes(), mode=0o755)
     c.add_file("skyward/prepare-vendor.sh", (Path(__file__).resolve().parents[1] / "init/prepare-vendor.sh").read_bytes(), mode=0o750)
+    # Bundle matched #2 kernel qseecom/sg modules inside recovery ramdisk so
+    # Data decryption and boot@1.1 slot control remain working even when the
+    # installed OS updates /vendor/lib/modules for a newer kernel build.
+    mod_candidates = [
+        args.vendor_modules_dir,
+        args.charger.parent,
+        args.vnd_root / "lib" / "modules",
+    ]
+    for mod_name in ("tb371fc_qseecom_compat.ko", "sg.ko"):
+        for d in mod_candidates:
+            if d is not None and (d / mod_name).is_file():
+                c.add_file(f"skyward/modules/{mod_name}", (d / mod_name).read_bytes(), mode=0o644)
+                break
     c.add_symlink("system/bin/ueventd", "init")
     c.add_symlink("skyward/wlan-lib/libc++.so", "/system/lib64/libc++.so")
     c.add_symlink("skyward/wlan-lib/libbase.so", "/apex/com.android.vndk.v30/lib64/libbase.so")

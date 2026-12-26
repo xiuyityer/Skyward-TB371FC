@@ -5,7 +5,11 @@ bb=/bin/busybox
 [ "$("$bb" uname -r)" = 6.18.65-tb371fc-coloros17 ]
 "$bb" grep -q ' /vendor erofs ro,' /proc/mounts
 [ -b /dev/block/by-name/ssd ]
-cd /vendor/lib/modules
+mod_dir=/vendor/lib/modules
+if [ -f /skyward/modules/tb371fc_qseecom_compat.ko ] && [ -f /skyward/modules/sg.ko ]; then
+    mod_dir=/skyward/modules
+fi
+cd "$mod_dir"
 "$bb" sha256sum -c - <<'CHECK'
 818f9686f26db24d1c93451a6fdd66c95e0ac4de39e7bad45bf85a67ddc7a158  tb371fc_qseecom_compat.ko
 26b563b3a433f4a1a1ed00215a48f1cb4374e870b2cda0b086a11028d744d14a  sg.ko
