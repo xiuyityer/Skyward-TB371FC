@@ -11,8 +11,8 @@ if [ -f /skyward/modules/tb371fc_qseecom_compat.ko ] && [ -f /skyward/modules/sg
 fi
 cd "$mod_dir"
 "$bb" sha256sum -c - <<'CHECK'
-818f9686f26db24d1c93451a6fdd66c95e0ac4de39e7bad45bf85a67ddc7a158  tb371fc_qseecom_compat.ko
-26b563b3a433f4a1a1ed00215a48f1cb4374e870b2cda0b086a11028d744d14a  sg.ko
+55fba90350d904f6576bbb963dd7999567b101347353f52437bd847cea9d26bd  tb371fc_qseecom_compat.ko
+39ce222c941dc0e0c1f3362f0e899f47e7c6b86ee6bf3edc284f87924b5d5a66  sg.ko
 CHECK
 for module in tb371fc_qseecom_compat sg; do
     [ -d "/sys/module/$module" ] || "$bb" insmod "$module.ko"
