@@ -40,28 +40,34 @@ pub struct ExtentMap<'a> {
     pub id: &'a str,
     pub size: u64,
     pub header_bytes: u64,
-    pub extents: &'a [(u64, u64)],
+    pub extents: Vec<(u64, u64)>,
 }
 
 impl Area {
-    /// Export only a complete, non-aliasing map. In particular a later
-    /// extent must never point back into the header. Sort a separate copy
-    /// for this check so the exported order stays logical.
+    /// Export only a complete, non-aliasing map trimmed to exactly `self.size`
+    /// bytes. F2FS `pin_file` rounds the final allocated extent up to a 2 MiB
+    /// segment boundary, so raw FIEMAP extents may cover more than `self.size`;
+    /// trimming via [`Self::pieces`] ensures guests never see trailing bytes.
     pub fn export_extents(&self) -> Result<ExtentMap<'_>> {
         unhex(&self.id)?;
         ensure!(self.size > HEADER, "the area has no data after its header");
-        let mut physical = Vec::with_capacity(self.extents.len());
-        let mut total = 0u64;
+        let mut raw_total = 0u64;
         for &(offset, length) in &self.extents {
             ensure!(length > 0, "an extent is empty");
+            offset.checked_add(length).context("an extent overflows the partition offset")?;
+            raw_total = raw_total.checked_add(length).context("the area's extents overflow its size")?;
+        }
+        ensure!(raw_total >= self.size, "the area's extents cover {raw_total} bytes instead of {}", self.size);
+        let trimmed = self.pieces(0, self.size)?;
+        let mut physical = Vec::with_capacity(trimmed.len());
+        for &(offset, length) in &trimmed {
+            ensure!(length > 0, "an extent is empty");
             let end = offset.checked_add(length).context("an extent overflows the partition offset")?;
-            total = total.checked_add(length).context("the area's extents overflow its size")?;
             physical.push((offset, end));
         }
-        ensure!(total == self.size, "the area's extents cover {total} bytes instead of {}", self.size);
         physical.sort_unstable();
         ensure!(physical.windows(2).all(|pair| pair[0].1 <= pair[1].0), "the area's physical extents overlap");
-        Ok(ExtentMap { partition: &self.partition, id: &self.id, size: self.size, header_bytes: HEADER, extents: &self.extents })
+        Ok(ExtentMap { partition: &self.partition, id: &self.id, size: self.size, header_bytes: HEADER, extents: trimmed })
     }
 
     /// Translate virtual disk bytes to (partition offset, length) pairs.
@@ -533,7 +539,6 @@ mod tests {
             area(&[], 8192),
             area(&[(0, 4096)], 4096),
             area(&[(0, 4096)], 8192),
-            area(&[(0, 16384)], 8192),
             area(&[(0, 8192), (16384, 0)], 8192),
             area(&[(8192, 4096), (8191, 4096)], 8192),
             area(&[(0, 4096), (8192, 4096), (0, 4096)], 12288),
@@ -543,6 +548,10 @@ mod tests {
             assert!(a.export_extents().is_err(), "{a:?}");
             assert!(a.translate_logical_range(0, 1).is_err(), "{a:?}");
         }
+        // F2FS pin_file rounds the final segment up to 2 MiB; export_extents trims it to exact size.
+        let padded = area(&[(0, 16384)], 8192);
+        assert_eq!(padded.export_extents().unwrap().extents, vec![(0, 8192)]);
+        assert!(padded.translate_logical_range(4096, 1).is_err());
     }
 
     #[test]

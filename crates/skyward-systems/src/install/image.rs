@@ -148,6 +148,7 @@ pub(super) fn write_root<R: Read + Seek>(zip: &mut ZipArchive<R>, node: &Path, l
 /// Write `rootfs.img` directly through the underlying partition file along
 /// the area's verified FIEMAP extents (skipping the leading Skyward header),
 /// then drop caches and verify the SHA-256 readback.
+#[cfg(target_os = "android")]
 pub(super) fn write_root_direct<R: Read + Seek>(
     zip: &mut ZipArchive<R>,
     root: &skyward_block::area::Area,
