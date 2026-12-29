@@ -12,6 +12,10 @@ pub const MANIFEST: &str = "system.toml";
 pub const BOOT: &str = "boot.img";
 pub const INIT_BOOT: &str = "init_boot.img";
 pub const ROOT: &str = "rootfs.img";
+/// A self-contained boot.img with a raw data volume, without Linux init.
+pub const RAW: &str = "raw";
+/// The TB371FC direct-boot volume, in bytes excluding the Skyward header.
+pub const DIRECT_SIZE: u64 = 50 << 30;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,7 +25,7 @@ pub struct Manifest {
     pub id: String,
     pub name: String,
     pub version: String,
-    /// The filesystem its root image is, as the kernel names it.
+    /// The kernel's filesystem name, or `raw` for direct boot.
     pub filesystem: String,
     /// The program its root starts with.
     #[serde(default = "default_init")]
@@ -30,6 +34,12 @@ pub struct Manifest {
     /// too little to run in.
     #[serde(default)]
     pub minimum: u64,
+}
+
+impl Manifest {
+    pub fn direct_boot(&self) -> bool {
+        self.filesystem == RAW
+    }
 }
 
 fn default_init() -> String {
@@ -52,7 +62,8 @@ impl Contents {
     /// The least the system's root takes: the image, or what the system
     /// asks for where that is more.
     pub fn least(&self) -> u64 {
-        self.root.max(self.manifest.minimum)
+        let least = self.root.max(self.manifest.minimum);
+        if self.manifest.direct_boot() { least.max(DIRECT_SIZE) } else { least }
     }
 }
 
@@ -72,7 +83,12 @@ pub fn read<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Contents> {
     let boot = size(zip, BOOT)?;
     let root = size(zip, ROOT)?;
     ensure!(boot > 0 && root > 0, "the package's boot or root image is empty");
-    Ok(Contents { manifest, boot, root, init_boot: zip.index_for_name(INIT_BOOT).is_some() })
+    let init_boot = zip.index_for_name(INIT_BOOT).is_some();
+    if manifest.direct_boot() {
+        ensure!(!init_boot, "a direct-boot package cannot include init_boot.img");
+        ensure!(root.max(manifest.minimum) <= DIRECT_SIZE, "the direct-boot volume is limited to {DIRECT_SIZE} bytes");
+    }
+    Ok(Contents { manifest, boot, root, init_boot })
 }
 
 fn check(m: &Manifest) -> Result<()> {
@@ -82,7 +98,7 @@ fn check(m: &Manifest) -> Result<()> {
     ensure!(!m.name.trim().is_empty() && m.name.chars().count() <= 32, "the system's name {:?} is not 1 to 32 characters", m.name);
     ensure!(m.version.chars().count() <= 32, "the system's version {:?} is longer than 32 characters", m.version);
     ensure!(!m.filesystem.is_empty() && m.filesystem.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()), "the filesystem {:?} is no kernel's name of one", m.filesystem);
-    ensure!(m.init.starts_with('/'), "the program the system starts with, {:?}, is not a full path", m.init);
+    ensure!(m.direct_boot() || m.init.starts_with('/'), "the program the system starts with, {:?}, is not a full path", m.init);
     Ok(())
 }
 
@@ -103,6 +119,7 @@ pub(crate) mod tests {
     }
 
     pub const MANIFEST_TEXT: &[u8] = b"id = \"test\"\nname = \"Test\"\nversion = \"1.0\"\nfilesystem = \"ext4\"\n";
+    pub const RAW_TEXT: &[u8] = b"id = \"unixnu\"\nname = \"UniXNU\"\nversion = \"1\"\nfilesystem = \"raw\"\n";
 
     #[test]
     fn a_whole_package_is_read_for_what_it_holds() {
@@ -112,6 +129,18 @@ pub(crate) mod tests {
         let c = read(&mut archive).unwrap();
         assert_eq!((c.manifest.id.as_str(), c.manifest.init.as_str(), c.boot, c.root, c.init_boot), ("test", "/sbin/init", 300, 1000, false));
         assert_eq!(c.least(), 1000);
+        assert!(!c.manifest.direct_boot());
+    }
+
+    #[test]
+    fn direct_boot_has_a_fixed_quota_and_no_separate_ramdisk() {
+        let read_of = |files: &[(&str, &[u8])]| read(&mut ZipArchive::new(Cursor::new(zip(files))).unwrap());
+        let c = read_of(&[(MANIFEST, RAW_TEXT), (BOOT, b"boot"), (ROOT, b"raw")]).unwrap();
+        assert!(c.manifest.direct_boot());
+        assert_eq!((c.least(), c.init_boot), (53_687_091_200, false));
+        let large = [RAW_TEXT, b"minimum = 53687091201\n"].concat();
+        assert!(read_of(&[(MANIFEST, &large), (BOOT, b"boot"), (ROOT, b"raw")]).is_err());
+        assert!(read_of(&[(MANIFEST, RAW_TEXT), (BOOT, b"boot"), (ROOT, b"raw"), (INIT_BOOT, b"mixed")]).is_err());
     }
 
     #[test]

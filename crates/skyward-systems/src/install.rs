@@ -1,9 +1,14 @@
 //! Installing the other system from its package, switching between the
 //! systems on the phone, and taking the other system away again.
 
+use crate::package::DIRECT_SIZE;
 use crate::state::{State, Store};
 use crate::{Held, Named, Other, Overview};
-use skyward_block::area::HEADER;
+use anyhow::{ensure, Result};
+use skyward_block::area::{Area, ExtentMap, HEADER};
+
+#[cfg(any(target_os = "android", test))]
+mod image;
 
 /// Where the areas' files are, in the data partition.
 pub const FOLDER: &str = "/data/skyward/systems";
@@ -14,6 +19,14 @@ pub const ROOT_DEVICE: &str = "skyward-root";
 const GB: u64 = 1_000_000_000;
 /// The sizes a root is offered in, in gigabytes, past what it least takes.
 const OFFERED: [u64; 6] = [8, 16, 32, 64, 128, 256];
+
+/// The FIEMAP record for UniXNU. Reject any filesystem rounding that
+/// would expose bytes outside the fixed volume.
+pub fn direct_extents(root: &Area) -> Result<ExtentMap<'_>> {
+    ensure!(root.partition == "userdata", "the direct-boot area must be in userdata");
+    ensure!(root.size == HEADER + DIRECT_SIZE, "the direct-boot area must hold exactly {DIRECT_SIZE} bytes after the header");
+    root.export_extents()
+}
 
 /// How far an install has come.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,16 +44,19 @@ pub enum Step {
 /// which the installed system's updates keep for themselves, as Android
 /// keeps it from its dynamic systems.
 pub fn room(free: u64, store: u64, super_size: u64) -> u64 {
-    free.saturating_sub(store + super_size + HEADER)
+    free.saturating_sub(store).saturating_sub(super_size).saturating_sub(HEADER)
 }
 
 /// The sizes offered for a root that takes at least `least` bytes, with
 /// `room` bytes to spare: what it least takes in whole gigabytes, and the
-/// usual sizes past that, as far as there is room. The area made for one
-/// is rounded up to its filesystem's blocks.
+/// usual sizes past that, as far as there is room. Keep the fixed 50 GiB
+/// volume exact even though the other choices count decimal GB.
 pub fn sizes(least: u64, room: u64) -> Vec<u64> {
+    if least == DIRECT_SIZE {
+        return (least <= room).then_some(least).into_iter().collect();
+    }
     let first = least.div_ceil(GB).max(1);
-    std::iter::once(first).chain(OFFERED.into_iter().filter(|&s| s > first)).map(|s| s * GB).filter(|&s| s <= room).collect()
+    std::iter::once(first).chain(OFFERED.into_iter().filter(|&s| s > first)).filter_map(|s| s.checked_mul(GB)).filter(|&s| s <= room).collect()
 }
 
 /// What the pages show of the systems, from the state and the installed
@@ -74,23 +90,18 @@ pub use sys::*;
 #[cfg(target_os = "android")]
 mod sys {
     use super::*;
-    use crate::boot::{self, Start};
-    use crate::package::{Contents, BOOT, INIT_BOOT, ROOT};
-    use anyhow::Result;
+    use super::image::Partitions;
+    use crate::package::Contents;
     use crate::state::{System, Who, PATH};
-    use crate::store::{self, OTHER};
+    use crate::store;
     use crate::switch::{self, Places};
-    use anyhow::{ensure, Context};
-    use sha2::{Digest, Sha256};
-    use skyward_block::area::{self, Area};
-    use skyward_block::{dm, BY_NAME};
+    use anyhow::Context;
+    use skyward_block::{area, dm, BY_NAME};
     use skyward_vab::Slot;
-    use std::fs::{self, File, OpenOptions};
-    use std::io::{Read, Seek, SeekFrom, Write};
+    use std::fs;
+    use std::io::{Read, Seek};
     use std::path::{Path, PathBuf};
     use zip::ZipArchive;
-
-    const CHUNK: usize = 1 << 20;
 
     fn by_name() -> &'static Path {
         Path::new(BY_NAME)
@@ -110,9 +121,12 @@ mod sys {
 
     /// The room for a root, in the data partition as it is now.
     pub fn room_now(slot: Slot) -> Result<u64> {
-        let state = state()?;
-        let size = |name: &str| skyward_block::size_bytes(store::partition(by_name(), name, slot));
-        let needed = Store::needed(&state, size(store::BOOT)?, size(store::INIT_BOOT)?);
+        let partitions = Partitions::probe(by_name(), slot, |p| skyward_block::size_bytes(p))?;
+        available(&state()?, &partitions)
+    }
+
+    fn available(state: &State, partitions: &Partitions) -> Result<u64> {
+        let needed = Store::needed(state, partitions.boot, partitions.init_boot);
         Ok(room(free()?, needed, skyward_block::size_bytes(by_name().join("super"))?))
     }
 
@@ -220,28 +234,12 @@ mod sys {
         Ok(true)
     }
 
-    /// The SHA-256 of all of a partition.
-    fn sum_of(path: &Path) -> Result<String> {
-        let mut f = File::open(path).with_context(|| format!("open {}", path.display()))?;
-        skyward_block::drop_cache(&f)?;
-        let mut sum = Sha256::new();
-        let mut buf = vec![0u8; CHUNK];
-        loop {
-            let n = f.read(&mut buf).with_context(|| format!("read {}", path.display()))?;
-            if n == 0 {
-                break;
-            }
-            sum.update(&buf[..n]);
-        }
-        Ok(hex::encode(sum.finalize()))
-    }
-
     /// Whether the installed system's vendor_boot or dtbo in `slot` differ
     /// from when the other system was installed.
     pub fn changed(state: &State, slot: Slot) -> Result<bool> {
         let Some(system) = &state.system else { return Ok(false) };
-        Ok(sum_of(&store::partition(by_name(), "vendor_boot", slot))? != system.vendor_boot
-            || sum_of(&store::partition(by_name(), "dtbo", slot))? != system.dtbo)
+        let sum = |name| image::sum_of(&store::partition(by_name(), name, slot), system.direct_boot());
+        Ok(sum("vendor_boot")? != system.vendor_boot || sum("dtbo")? != system.dtbo)
     }
 
     /// Install the system in the package `zip`, whose contents are
@@ -249,7 +247,7 @@ mod sys {
     /// new area of the data partition, which has to be open, and its boot
     /// set, with `program` to start it, put in the store, made where there
     /// is none yet. `slot` is the slot the phone runs from, whose
-    /// init_boot image lends its header.
+    /// init_boot image, where present, lends Linux its header.
     pub fn install<R: Read + Seek>(zip: &mut ZipArchive<R>, contents: &Contents, size: u64, program: &[u8], slot: Slot, progress: &mut dyn FnMut(Step)) -> Result<()> {
         writable(|| install_now(zip, contents, size, program, slot, progress))
     }
@@ -259,49 +257,30 @@ mod sys {
         let mut state = State::load(path)?;
         ensure!(state.switching.is_none(), "a switch begun before is not done yet");
         ensure!(state.system.is_none(), "another system is installed already");
-        ensure!(size >= contents.least(), "a root of {size} bytes is less than the {} the system takes", contents.least());
-        let room = room_now(slot)?;
+        let partitions = Partitions::probe(by_name(), slot, |p| skyward_block::size_bytes(p))?;
+        partitions.check_install(contents, size, state.store.as_ref())?;
+        let room = available(&state, &partitions)?;
         ensure!(size <= room, "the data partition has room for {room} bytes, less than {size}");
         let folder = Path::new(FOLDER);
         fs::create_dir_all(folder).with_context(|| format!("make {}", folder.display()))?;
         if state.store.is_none() {
-            let (boot, init_boot) = (skyward_block::size_bytes(store::partition(by_name(), store::BOOT, slot))?, skyward_block::size_bytes(store::partition(by_name(), store::INIT_BOOT, slot))?);
+            let (boot, init_boot) = (partitions.boot, partitions.init_boot);
             let area = area::create(&folder.join("store"), Store::size_for(boot, init_boot), &mut |done, total| progress(Step::Allocating { done, total }))?;
             state.store = Some(Store { area, boot, init_boot });
             state.save(path)?;
         }
-        let id = contents.manifest.id.clone();
-        let file = folder.join(format!("{id}.img"));
+        let file = folder.join(format!("{}.img", contents.manifest.id));
         let root = area::create(&file, size + HEADER, &mut |done, total| progress(Step::Allocating { done, total }))?;
         let made = (|| -> Result<System> {
+            if contents.manifest.direct_boot() {
+                direct_extents(&root)?;
+                root.verify()?;
+            }
             write_root(zip, &root, contents.root, progress)?;
             progress(Step::Finishing);
-            let start = Start { id: id.clone(), filesystem: contents.manifest.filesystem.clone(), init: contents.manifest.init.clone(), root: root.clone() };
-            let (init_boot, own_ramdisk) = match contents.init_boot {
-                true => {
-                    let mut own = Vec::new();
-                    zip.by_name(INIT_BOOT).context("open init_boot.img")?.read_to_end(&mut own).context("read init_boot.img")?;
-                    let (image, own_ramdisk) = boot::with_start(&own, program, &start)?;
-                    (image, Some(own_ramdisk))
-                }
-                false => (boot::init_boot(&fs::read(store::partition(by_name(), store::INIT_BOOT, slot)).context("read the phone's init_boot")?, program, &start)?, None),
-            };
-            let set = with_store(&state, |device| {
-                let mut image = zip.by_name(BOOT).context("open boot.img")?;
+            with_store(&state, |device| {
                 let store = state.store.as_ref().expect("made above");
-                store::put(store, device, OTHER, &mut image, contents.boot, &init_boot)
-            })?;
-            Ok(System {
-                id: id.clone(),
-                name: contents.manifest.name.clone(),
-                version: contents.manifest.version.clone(),
-                filesystem: contents.manifest.filesystem.clone(),
-                init: contents.manifest.init.clone(),
-                root: root.clone(),
-                set,
-                own_ramdisk,
-                vendor_boot: sum_of(&store::partition(by_name(), "vendor_boot", slot))?,
-                dtbo: sum_of(&store::partition(by_name(), "dtbo", slot))?,
+                partitions.put(zip, contents, &root, program, store, device)
             })
         })();
         match made {
@@ -323,35 +302,10 @@ mod sys {
         if dm::status(ROOT_DEVICE)?.is_some() {
             dm::remove(ROOT_DEVICE)?;
         }
-        let node = root.map(ROOT_DEVICE)?;
-        let written = (|| -> Result<()> {
-            let mut out = OpenOptions::new().read(true).write(true).open(&node).with_context(|| format!("open {}", node.display()))?;
-            let mut image = zip.by_name(ROOT).context("open rootfs.img")?;
-            out.seek(SeekFrom::Start(HEADER))?;
-            let mut buf = vec![0u8; CHUNK];
-            let (mut sum, mut done) = (Sha256::new(), 0);
-            while done < len {
-                let n = (len - done).min(CHUNK as u64) as usize;
-                image.read_exact(&mut buf[..n]).context("read rootfs.img")?;
-                out.write_all(&buf[..n]).context("write the root")?;
-                sum.update(&buf[..n]);
-                done += n as u64;
-                progress(Step::Writing { done, total: len * 2 });
-            }
-            out.sync_all().context("sync the root")?;
-            skyward_block::drop_cache(&out)?;
-            out.seek(SeekFrom::Start(HEADER))?;
-            let (mut back, mut read) = (Sha256::new(), 0);
-            while read < len {
-                let n = (len - read).min(CHUNK as u64) as usize;
-                out.read_exact(&mut buf[..n]).context("read the root back")?;
-                back.update(&buf[..n]);
-                read += n as u64;
-                progress(Step::Writing { done: len + read, total: len * 2 });
-            }
-            ensure!(back.finalize() == sum.finalize(), "the root reads back different from what was written");
-            Ok(())
-        })();
+        let device = skyward_block::devnum(by_name().join(&root.partition))?;
+        let targets = root.targets(HEADER, root.size - HEADER, device)?;
+        let node = dm::create(ROOT_DEVICE, &targets, false)?;
+        let written = image::write_root(zip, &node, len, progress);
         let gone = dm::remove(ROOT_DEVICE);
         written?;
         gone
@@ -386,6 +340,9 @@ mod sys {
 }
 
 #[cfg(test)]
+mod direct_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -401,5 +358,20 @@ mod tests {
         assert_eq!(sizes(100 << 20, 9 * GB), [GB, 8 * GB]);
         assert_eq!(sizes(20 * GB, 300 * GB), [20 * GB, 32 * GB, 64 * GB, 128 * GB, 256 * GB]);
         assert!(sizes(20 * GB, 10 * GB).is_empty(), "no room for it at all");
+    }
+
+    #[test]
+    fn fifty_gb_and_the_fixed_fifty_gib_fit_exactly_or_not_at_all() {
+        let store = Store::needed(&State::default(), 64 << 20, 0);
+        assert_eq!(store, HEADER + 3 * (64 << 20));
+        let free = store + 9 * GB + HEADER + DIRECT_SIZE;
+        assert_eq!(room(free, store, 9 * GB), 53_687_091_200);
+        for size in [50 * GB, DIRECT_SIZE] {
+            assert!(sizes(size, size - 1).is_empty());
+            assert_eq!(sizes(size, size), [size]);
+        }
+        assert_eq!(sizes(DIRECT_SIZE, 300 * GB), [DIRECT_SIZE]);
+        assert!(sizes(DIRECT_SIZE, room(free - 1, store, 9 * GB)).is_empty());
+        assert!(sizes(u64::MAX, u64::MAX).is_empty());
     }
 }

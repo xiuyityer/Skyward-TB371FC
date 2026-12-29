@@ -52,7 +52,7 @@ pub struct Store {
     pub area: Area,
     /// The boot partition's bytes.
     pub boot: u64,
-    /// The init_boot partition's bytes.
+    /// The init_boot partition's bytes, zero if absent.
     pub init_boot: u64,
 }
 
@@ -71,7 +71,7 @@ pub struct System {
     pub id: String,
     pub name: String,
     pub version: String,
-    /// The filesystem its root is, as the kernel names it.
+    /// The kernel's filesystem name, or `raw` for direct boot.
     pub filesystem: String,
     /// The program its root starts with.
     pub init: String,
@@ -87,6 +87,11 @@ pub struct System {
 }
 
 impl System {
+    /// Preserved in the original state format, including across a resume.
+    pub fn direct_boot(&self) -> bool {
+        self.filesystem == crate::package::RAW
+    }
+
     /// What Skyward's program reads of the system, to start it.
     pub fn start(&self) -> Start {
         Start { id: self.id.clone(), filesystem: self.filesystem.clone(), init: self.init.clone(), root: self.root.clone() }

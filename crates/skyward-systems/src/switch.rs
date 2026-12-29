@@ -4,8 +4,8 @@
 //! when the recovery next starts, and the installed system's boot set is
 //! never lost: it is saved before anything is written over it, into the
 //! entry its last save is not in, and that save counts only once whole.
-//! The other system starts with the program of the Skyward that switches
-//! to it, put into its init_boot image as it is written.
+//! Linux starts with the current Skyward program in init_boot. A raw
+//! system starts directly from the boot image in the third entry.
 
 use crate::boot;
 use crate::state::{State, Switching, Who};
@@ -40,11 +40,9 @@ pub fn switch(places: &Places, next: Slot, to: Who) -> Result<()> {
     };
     // Made before the switch begins, so that a switch begun is one that
     // can be finished.
-    let init_boot = match to {
-        Who::Other => Some(other_init_boot(places, &state)?),
-        Who::Installed => None,
-    };
-    state.switching = Some(Switching { to, slot, saved: false });
+    let switching = Switching { to, slot, saved: false };
+    let init_boot = prepare(places, &state, &switching)?;
+    state.switching = Some(switching);
     state.save(places.state)?;
     finish(places, &mut state, init_boot)
 }
@@ -53,34 +51,38 @@ pub fn switch(places: &Places, next: Slot, to: Who) -> Result<()> {
 /// there was one.
 pub fn resume(places: &Places) -> Result<bool> {
     let mut state = State::load(places.state)?;
-    if state.switching.is_none() {
-        return Ok(false);
-    }
-    finish(places, &mut state, None)?;
+    let Some(switching) = &state.switching else { return Ok(false) };
+    let init_boot = prepare(places, &state, switching)?;
+    finish(places, &mut state, init_boot)?;
     Ok(true)
 }
 
-/// The other system's init_boot image as stored, made again with the
-/// program at `places.program`.
-fn other_init_boot(places: &Places, state: &State) -> Result<Vec<u8>> {
+/// Prepare the same way before journaling and on resume. Only Linux
+/// needs an init_boot override. Returning home never needs the root.
+fn prepare(places: &Places, state: &State, switching: &Switching) -> Result<Option<Vec<u8>>> {
     let store = state.store.as_ref().context("no store holds the boot sets")?;
     let system = state.system.as_ref().context("no other system is installed")?;
+    let slot = Slot::from_suffix(&switching.slot).with_context(|| format!("the switch is to slot {:?}", switching.slot))?;
+    store::check_mode(system.direct_boot(), store.init_boot, slot)?;
+    if switching.to == Who::Installed {
+        return Ok(None);
+    }
+    ensure!(system.set.entry == store::OTHER, "the other system is not in store entry 2");
+    if system.direct_boot() {
+        crate::install::direct_extents(&system.root)?;
+        store::check(store, places.store, &system.set)?;
+        return Ok(None);
+    }
     let stored = store::init_boot(store, places.store, &system.set)?;
     let program = fs::read(places.program).with_context(|| format!("read {}", places.program.display()))?;
-    boot::with_program(&stored, system.own_ramdisk, &program, &system.start())
+    Ok(Some(boot::with_program(&stored, system.own_ramdisk, &program, &system.start())?))
 }
 
-/// Finish the switch the state holds; `init_boot` is the other system's
-/// init_boot image where a switch to it made it already.
+/// Finish the recorded switch with the prepared init_boot override, if any.
 fn finish(places: &Places, state: &mut State, init_boot: Option<Vec<u8>>) -> Result<()> {
     let switching = state.switching.clone().context("no switch to finish")?;
     let slot = Slot::from_suffix(&switching.slot).with_context(|| format!("the switch is to slot {:?}", switching.slot))?;
     let store = state.store.clone().context("no store holds the boot sets")?;
-    let init_boot = match (switching.to, init_boot) {
-        (Who::Other, Some(made)) => Some(made),
-        (Who::Other, None) => Some(other_init_boot(places, state)?),
-        (Who::Installed, _) => None,
-    };
     // While the installed system's boot set is the one in the partitions,
     // it is saved before the other's is written over it.
     if state.occupant(&switching.slot) == Who::Installed && !switching.saved {
@@ -132,6 +134,9 @@ pub fn held(state: &State, by_name: &Path, starts: Slot) -> Result<Held> {
         return Ok(Held::Recorded);
     }
     let Some(occupied) = &state.occupied else {
+        if state.store.as_ref().is_some_and(|store| store.init_boot == 0) {
+            return Ok(Held::Recorded);
+        }
         let init_boot = store::partition(by_name, store::INIT_BOOT, starts);
         return Ok(match fs::read(&init_boot) {
             Ok(image) if boot::starts_from_data(&image) => Held::Unrecorded,

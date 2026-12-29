@@ -1,5 +1,5 @@
 //! The store of boot sets: after its header, three entries of the boot
-//! partition's bytes and then the init_boot partition's. The installed
+//! partition's bytes and then the init_boot partition's, if any. The installed
 //! system's saves take turns between the first two, so that the last whole
 //! one stays while the next is written; the other system's is the third.
 
@@ -44,6 +44,18 @@ impl Store {
 /// The partition `name` of `slot` among the links in `dir`.
 pub fn partition(dir: &Path, name: &str, slot: Slot) -> PathBuf {
     dir.join(format!("{name}{}", slot.suffix()))
+}
+
+/// The raw TB371FC boot image is for boot_a alone. Never substitute a
+/// zero-filled init_boot for a real one, or silently omit Linux's ramdisk.
+pub(crate) fn check_mode(direct: bool, init_boot: u64, slot: Slot) -> Result<()> {
+    if direct {
+        ensure!(slot == Slot::A, "direct boot requires boot_a");
+        ensure!(init_boot == 0, "direct boot requires a device without init_boot");
+    } else {
+        ensure!(init_boot > 0, "this Linux package requires an init_boot partition");
+    }
+    Ok(())
 }
 
 /// Copy `len` bytes from `from` to `to` where it stands, returning their
@@ -125,6 +137,7 @@ pub fn check(store: &Store, device: &Path, saved: &Saved) -> Result<()> {
 /// The init_boot image of the boot set `saved` names, once the store is
 /// found to hold it whole, with the zeros after it to its partition's size.
 pub fn init_boot(store: &Store, device: &Path, saved: &Saved) -> Result<Vec<u8>> {
+    ensure!(store.init_boot > 0, "the store has no init_boot image");
     let mut f = open(device, false)?;
     skyward_block::drop_cache(&f)?;
     f.seek(SeekFrom::Start(store.offset(saved.entry) + store.boot))?;
@@ -185,9 +198,13 @@ pub fn put(store: &Store, device: &Path, entry: u32, boot: &mut dyn Read, boot_l
     let mut out = open(device, true)?;
     out.seek(SeekFrom::Start(store.offset(entry)))?;
     let boot_sum = copy(&mut boot.take(boot_len).chain(io::repeat(0).take(store.boot - boot_len)), &mut out, store.boot)?;
-    let init_sum = copy(&mut init_boot.chain(io::repeat(0).take(store.init_boot - init_boot.len() as u64)), &mut out, store.init_boot)?;
+    let init_sum = if store.init_boot == 0 {
+        String::new()
+    } else {
+        copy(&mut init_boot.chain(io::repeat(0).take(store.init_boot - init_boot.len() as u64)), &mut out, store.init_boot)?
+    };
     out.sync_all().with_context(|| format!("sync {}", device.display()))?;
-    let saved = Saved { entry, boot: boot_sum, init_boot: if store.init_boot > 0 { init_sum } else { String::new() } };
+    let saved = Saved { entry, boot: boot_sum, init_boot: init_sum };
     check(store, device, &saved)?;
     Ok(saved)
 }

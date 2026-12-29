@@ -31,20 +31,71 @@ pub struct Area {
     pub extents: Vec<(u64, u64)>,
 }
 
+/// FIEMAP in file order, in bytes relative to the named partition. Both
+/// `size` and `extents` include the header. The virtual disk starts at
+/// `header_bytes` and has exactly `size - header_bytes` bytes.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ExtentMap<'a> {
+    pub partition: &'a str,
+    pub id: &'a str,
+    pub size: u64,
+    pub header_bytes: u64,
+    pub extents: &'a [(u64, u64)],
+}
+
 impl Area {
+    /// Export only a complete, non-aliasing map. In particular a later
+    /// extent must never point back into the header. Sort a separate copy
+    /// for this check so the exported order stays logical.
+    pub fn export_extents(&self) -> Result<ExtentMap<'_>> {
+        unhex(&self.id)?;
+        ensure!(self.size > HEADER, "the area has no data after its header");
+        let mut physical = Vec::with_capacity(self.extents.len());
+        let mut total = 0u64;
+        for &(offset, length) in &self.extents {
+            ensure!(length > 0, "an extent is empty");
+            let end = offset.checked_add(length).context("an extent overflows the partition offset")?;
+            total = total.checked_add(length).context("the area's extents overflow its size")?;
+            physical.push((offset, end));
+        }
+        ensure!(total == self.size, "the area's extents cover {total} bytes instead of {}", self.size);
+        physical.sort_unstable();
+        ensure!(physical.windows(2).all(|pair| pair[0].1 <= pair[1].0), "the area's physical extents overlap");
+        Ok(ExtentMap { partition: &self.partition, id: &self.id, size: self.size, header_bytes: HEADER, extents: &self.extents })
+    }
+
+    /// Translate virtual disk bytes to (partition offset, length) pairs.
+    /// Logical byte zero is the first byte *after* the Skyward header.
+    pub fn translate_logical_range(&self, logical_offset: u64, len: u64) -> Result<Vec<(u64, u64)>> {
+        let from = HEADER.checked_add(logical_offset).context("the logical offset overflows the area")?;
+        self.translate_file_range(from, len)
+    }
+
+    /// For data I/O expressed in area file coordinates, where byte zero
+    /// belongs to Skyward. Never allow a request partly inside the header.
+    pub fn translate_file_range(&self, from: u64, len: u64) -> Result<Vec<(u64, u64)>> {
+        ensure!(from >= HEADER, "the file range touches the Skyward header");
+        ensure!(len > 0, "an empty data request");
+        self.export_extents()?;
+        self.pieces(from, len)
+    }
+
     /// Where the area's bytes `from..from + len` lie in the partition, as
-    /// pieces of offset and length.
+    /// pieces of offset and length. Includes the header for Skyward's own
+    /// mappings. Use [`Self::translate_logical_range`] for guest I/O.
     pub fn pieces(&self, from: u64, len: u64) -> Result<Vec<(u64, u64)>> {
         let end = from.checked_add(len).context("an area's range runs past what a u64 counts")?;
         ensure!(end <= self.size, "bytes {from}..{end} run past the {} the area holds", self.size);
         let mut out = Vec::new();
-        let mut at = 0;
+        let mut at = 0u64;
         for &(offset, length) in &self.extents {
-            let (lo, hi) = (from.max(at), end.min(at + length));
+            let next = at.checked_add(length).context("the area's extents overflow its size")?;
+            offset.checked_add(length).context("an extent overflows the partition offset")?;
+            let (lo, hi) = (from.max(at), end.min(next));
             if lo < hi {
                 out.push((offset + (lo - at), hi - lo));
             }
-            at += length;
+            at = next;
         }
         ensure!(at >= self.size, "the area's {} bytes lie in only {at} bytes of the partition", self.size);
         Ok(out)
@@ -209,7 +260,7 @@ mod sys {
         let u64_at = |at: usize| u64::from_ne_bytes(buf[at..at + 8].try_into().expect("eight bytes"));
         let u32_at = |at: usize| u32::from_ne_bytes(buf[at..at + 4].try_into().expect("four bytes"));
         let count = u32_at(20) as usize;
-        ensure!(count > 0, "the file lies nowhere yet");
+        ensure!(count > 0 && count <= MAX_EXTENTS, "invalid FIEMAP extent count {count}");
         let mut out: Vec<(u64, u64)> = Vec::new();
         let mut next_logical = 0;
         for k in 0..count {
@@ -218,7 +269,9 @@ mod sys {
             ensure!(flags & UNFIT == 0, "the file's bytes at {logical} have no fixed place (flags {flags:#x})");
             ensure!((k + 1 == count) == (flags & FIEMAP_EXTENT_LAST != 0), "the filesystem told of the file's pieces out of order");
             ensure!(logical == next_logical, "the file has a hole at {next_logical}");
-            next_logical = logical + length;
+            ensure!(length > 0, "the file has an empty extent at {logical}");
+            physical.checked_add(length).context("FIEMAP physical offset overflow")?;
+            next_logical = logical.checked_add(length).context("FIEMAP logical offset overflow")?;
             match out.last_mut() {
                 Some((offset, len)) if *offset + *len == physical => *len += length,
                 _ => out.push((physical, length)),
@@ -356,7 +409,12 @@ mod sys {
             let f = File::open(&device).with_context(|| format!("open {}", device.display()))?;
             crate::drop_cache(&f)?;
             let mut header = vec![0u8; HEADER as usize];
-            f.read_exact_at(&mut header, self.extents[0].0).with_context(|| format!("read {}", device.display()))?;
+            let mut at = 0;
+            for (offset, length) in self.pieces(0, HEADER)? {
+                let end = at + length as usize;
+                f.read_exact_at(&mut header[at..end], offset).with_context(|| format!("read {}", device.display()))?;
+                at = end;
+            }
             self.check(&header)
         }
 
@@ -390,6 +448,50 @@ mod tests {
 
     fn area(extents: &[(u64, u64)], size: u64) -> Area {
         Area { partition: "userdata".into(), file: "/data/skyward/a".into(), id: "00112233445566778899aabbccddeeff".into(), size, extents: extents.to_vec() }
+    }
+
+    #[test]
+    fn the_virtual_disk_starts_after_the_header_and_follows_file_order() {
+        let a = area(&[(1 << 20, 8192), (64 << 20, 4096), (8 << 20, 16384)], 28672);
+        let map = a.export_extents().unwrap();
+        assert_eq!((map.partition, map.id, map.size, map.header_bytes), ("userdata", a.id.as_str(), 28672, 4096));
+        assert_eq!(map.extents, a.extents);
+        assert_eq!(a.translate_logical_range(0, 1).unwrap(), [((1 << 20) + HEADER, 1)]);
+        assert_eq!(a.translate_logical_range(4094, 4101).unwrap(), [((1 << 20) + 8190, 2), (64 << 20, 4096), (8 << 20, 3)]);
+        assert_eq!(a.translate_logical_range(24575, 1).unwrap(), [((8 << 20) + 16383, 1)]);
+        assert_eq!(a.translate_logical_range(0, 24576).unwrap(), a.translate_file_range(HEADER, 24576).unwrap());
+        // The header itself can span multiple non-contiguous extents.
+        let split = area(&[(0, 1024), (8192, 3072), (4096, 4096)], 8192);
+        assert_eq!(split.translate_logical_range(0, 4096).unwrap(), [(4096, 4096)]);
+    }
+
+    #[test]
+    fn data_requests_cannot_reach_the_header_or_wrap_past_the_disk() {
+        let a = area(&[(0, 8192)], 8192);
+        for (from, len) in [(0, 1), (0, 8192), (HEADER - 1, 2), (8191, 2), (HEADER, u64::MAX)] {
+            assert!(a.translate_file_range(from, len).is_err(), "file offset {from}, length {len}");
+        }
+        for (from, len) in [(0, 0), (0, 4097), (4095, 2), (4096, 1), (u64::MAX, 1), (1, u64::MAX)] {
+            assert!(a.translate_logical_range(from, len).is_err(), "disk offset {from}, length {len}");
+        }
+    }
+
+    #[test]
+    fn malformed_or_aliasing_maps_are_never_exported_or_used_for_data() {
+        for a in [
+            area(&[], 8192),
+            area(&[(0, 4096)], 4096),
+            area(&[(0, 4096)], 8192),
+            area(&[(0, 16384)], 8192),
+            area(&[(0, 8192), (16384, 0)], 8192),
+            area(&[(8192, 4096), (8191, 4096)], 8192),
+            area(&[(0, 4096), (8192, 4096), (0, 4096)], 12288),
+            area(&[(u64::MAX - 1, 8192)], 8192),
+            area(&[(0, u64::MAX), (0, 8193)], 8192),
+        ] {
+            assert!(a.export_extents().is_err(), "{a:?}");
+            assert!(a.translate_logical_range(0, 1).is_err(), "{a:?}");
+        }
     }
 
     #[test]
