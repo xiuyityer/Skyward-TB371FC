@@ -133,6 +133,38 @@ impl Area {
         ensure!(size == self.size, "the area's header says {size} bytes, and the area is {}", self.size);
         Ok(())
     }
+
+    /// Write `data` into the area at `area_offset`, split strictly along
+    /// [`Self::pieces`] on the underlying partition file `dev`.
+    pub fn write_to_device(&self, dev: &std::fs::File, area_offset: u64, data: &[u8]) -> Result<()> {
+        use std::os::unix::fs::FileExt;
+        if data.is_empty() {
+            return Ok(());
+        }
+        let mut at = 0usize;
+        for (offset, length) in self.pieces(area_offset, data.len() as u64)? {
+            let end = at + length as usize;
+            dev.write_all_at(&data[at..end], offset).with_context(|| format!("write {} at {offset}", self.partition))?;
+            at = end;
+        }
+        Ok(())
+    }
+
+    /// Read `buf.len()` bytes from the area at `area_offset`, split strictly
+    /// along [`Self::pieces`] on the underlying partition file `dev`.
+    pub fn read_from_device(&self, dev: &std::fs::File, area_offset: u64, buf: &mut [u8]) -> Result<()> {
+        use std::os::unix::fs::FileExt;
+        if buf.is_empty() {
+            return Ok(());
+        }
+        let mut at = 0usize;
+        for (offset, length) in self.pieces(area_offset, buf.len() as u64)? {
+            let end = at + length as usize;
+            dev.read_exact_at(&mut buf[at..end], offset).with_context(|| format!("read {} at {offset}", self.partition))?;
+            at = end;
+        }
+        Ok(())
+    }
 }
 
 /// A new area's id: 16 random bytes in hexadecimal.
@@ -361,18 +393,30 @@ mod sys {
             set_flags(&f, flags(&f)? | FS_IMMUTABLE_FL)?;
             let device = Path::new(crate::BY_NAME).join(&area.partition);
             ensure!(crate::devnum(&device)? == raw, "{} is not the partition under {}", device.display(), path.display());
-            // Written through a device of its own, as everything in the
-            // area is: a kernel may keep the partition from being written
-            // while the filesystem on it is mounted.
-            let node = area.map(NEW)?;
-            let header = (|| -> Result<()> {
-                use std::os::unix::fs::FileExt;
-                let out = OpenOptions::new().write(true).open(&node)?;
-                out.write_all_at(&area.header()?, 0)?;
-                out.sync_all()?;
-                Ok(())
-            })();
-            dm::remove(NEW)?;
+            // Prefer a dedicated dm-linear device; on kernels where the
+            // underlying partition is exclusively held by dm-default-key or
+            // a large multi-extent table fails DM_TABLE_LOAD, fall back to
+            // bounded direct writes along the verified FIEMAP extents.
+            let hdr_bytes = area.header()?;
+            let header = match area.map(NEW) {
+                Ok(node) => {
+                    let res = (|| -> Result<()> {
+                        use std::os::unix::fs::FileExt;
+                        let out = OpenOptions::new().write(true).open(&node)?;
+                        out.write_all_at(&hdr_bytes, 0)?;
+                        out.sync_all()?;
+                        Ok(())
+                    })();
+                    let _ = dm::remove(NEW);
+                    res
+                }
+                Err(_) => (|| -> Result<()> {
+                    let out = area.open_partition(true)?;
+                    area.write_to_device(&out, 0, &hdr_bytes)?;
+                    out.sync_all()?;
+                    area.check_header()
+                })(),
+            };
             header.with_context(|| format!("write the header of {}", path.display()))?;
             progress(size, size);
             Ok(area)
@@ -416,6 +460,13 @@ mod sys {
                 at = end;
             }
             self.check(&header)
+        }
+
+        /// Open the underlying partition device node directly for bounded
+        /// extent I/O when device-mapper cannot map the area.
+        pub fn open_partition(&self, write: bool) -> Result<File> {
+            let device = Path::new(crate::BY_NAME).join(&self.partition);
+            OpenOptions::new().read(true).write(write).open(&device).with_context(|| format!("open {}", device.display()))
         }
 
         /// Lay the whole area out as device-mapper device `name` over its

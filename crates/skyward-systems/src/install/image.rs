@@ -144,3 +144,39 @@ pub(super) fn write_root<R: Read + Seek>(zip: &mut ZipArchive<R>, node: &Path, l
     ensure!(back.finalize() == sum.finalize(), "the root reads back different from what was written");
     Ok(())
 }
+
+/// Write `rootfs.img` directly through the underlying partition file along
+/// the area's verified FIEMAP extents (skipping the leading Skyward header),
+/// then drop caches and verify the SHA-256 readback.
+pub(super) fn write_root_direct<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    root: &skyward_block::area::Area,
+    dev: &File,
+    len: u64,
+    progress: &mut dyn FnMut(Step),
+) -> Result<()> {
+    use skyward_block::area::HEADER;
+    let mut image = zip.by_name(ROOT).context("open rootfs.img")?;
+    let mut buf = vec![0u8; CHUNK];
+    let (mut sum, mut done) = (Sha256::new(), 0u64);
+    while done < len {
+        let n = (len - done).min(CHUNK as u64) as usize;
+        image.read_exact(&mut buf[..n]).context("read rootfs.img")?;
+        root.write_to_device(dev, HEADER + done, &buf[..n]).context("write the root directly")?;
+        sum.update(&buf[..n]);
+        done += n as u64;
+        progress(Step::Writing { done, total: len * 2 });
+    }
+    dev.sync_all().context("sync the root")?;
+    skyward_block::drop_cache(dev)?;
+    let (mut back, mut read) = (Sha256::new(), 0u64);
+    while read < len {
+        let n = (len - read).min(CHUNK as u64) as usize;
+        root.read_from_device(dev, HEADER + read, &mut buf[..n]).context("read the root back directly")?;
+        back.update(&buf[..n]);
+        read += n as u64;
+        progress(Step::Writing { done: len + read, total: len * 2 });
+    }
+    ensure!(back.finalize() == sum.finalize(), "the root reads back different from what was written");
+    Ok(())
+}

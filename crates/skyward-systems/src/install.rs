@@ -304,11 +304,18 @@ mod sys {
         }
         let device = skyward_block::devnum(by_name().join(&root.partition))?;
         let targets = root.targets(HEADER, root.size - HEADER, device)?;
-        let node = dm::create(ROOT_DEVICE, &targets, false)?;
-        let written = image::write_root(zip, &node, len, progress);
-        let gone = dm::remove(ROOT_DEVICE);
-        written?;
-        gone
+        match dm::create(ROOT_DEVICE, &targets, false) {
+            Ok(node) => {
+                let written = image::write_root(zip, &node, len, progress);
+                let gone = dm::remove(ROOT_DEVICE);
+                written?;
+                gone
+            }
+            Err(_) => {
+                let dev = root.open_partition(true)?;
+                image::write_root_direct(zip, root, &dev, len, progress)
+            }
+        }
     }
 
     /// Take the other system away: its boot set out of the partitions
