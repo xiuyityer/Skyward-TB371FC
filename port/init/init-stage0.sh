@@ -68,8 +68,8 @@ if [ "$load_venus" = "1" ] && [ -r /lib/modules/venus/modules.load ]; then
     done < /lib/modules/venus/modules.load
 fi
 
-# 6. 可选外围模块（仅加载 recovery 所需的温控/SD 卡）
-for m in sdhci-msm.ko thermal-generic-adc.ko; do
+# 6. 可选外围模块（仅加载 recovery 所需的温控/SD 卡与 FUSE，供 adb sideload/本地安装挂载）
+for m in sdhci-msm.ko thermal-generic-adc.ko adsp/fuse.ko; do
     if [ -r "/lib/modules/$m" ]; then
         "$bb" insmod "/lib/modules/$m" 2>/dev/kmsg || log "WARN insmod $m"
     fi
