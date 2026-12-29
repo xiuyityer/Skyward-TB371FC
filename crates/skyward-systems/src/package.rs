@@ -14,8 +14,8 @@ pub const INIT_BOOT: &str = "init_boot.img";
 pub const ROOT: &str = "rootfs.img";
 /// A self-contained boot.img with a raw data volume, without Linux init.
 pub const RAW: &str = "raw";
-/// The TB371FC direct-boot volume, in bytes excluding the Skyward header.
-pub const DIRECT_SIZE: u64 = 50 << 30;
+/// The TB371FC direct-boot volume, in bytes excluding the Skyward header (40 GiB).
+pub const DIRECT_SIZE: u64 = 40 << 30;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -137,7 +137,7 @@ pub(crate) mod tests {
         let read_of = |files: &[(&str, &[u8])]| read(&mut ZipArchive::new(Cursor::new(zip(files))).unwrap());
         let c = read_of(&[(MANIFEST, RAW_TEXT), (BOOT, b"boot"), (ROOT, b"raw")]).unwrap();
         assert!(c.manifest.direct_boot());
-        assert_eq!((c.least(), c.init_boot), (53_687_091_200, false));
+        assert_eq!((c.least(), c.init_boot), (42_949_672_960, false));
         let large = [RAW_TEXT, b"minimum = 53687091201\n"].concat();
         assert!(read_of(&[(MANIFEST, &large), (BOOT, b"boot"), (ROOT, b"raw")]).is_err());
         assert!(read_of(&[(MANIFEST, RAW_TEXT), (BOOT, b"boot"), (ROOT, b"raw"), (INIT_BOOT, b"mixed")]).is_err());

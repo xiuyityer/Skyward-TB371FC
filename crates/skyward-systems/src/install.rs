@@ -365,8 +365,8 @@ mod tests {
         let store = Store::needed(&State::default(), 64 << 20, 0);
         assert_eq!(store, HEADER + 3 * (64 << 20));
         let free = store + 9 * GB + HEADER + DIRECT_SIZE;
-        assert_eq!(room(free, store, 9 * GB), 53_687_091_200);
-        for size in [50 * GB, DIRECT_SIZE] {
+        assert_eq!(room(free, store, 9 * GB), 42_949_672_960);
+        for size in [40 * GB, DIRECT_SIZE] {
             assert!(sizes(size, size - 1).is_empty());
             assert_eq!(sizes(size, size), [size]);
         }

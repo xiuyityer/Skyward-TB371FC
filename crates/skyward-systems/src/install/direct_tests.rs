@@ -149,7 +149,7 @@ fn a_missing_init_boot_never_enables_direct_boot_implicitly() {
     let linux = package::read(&mut archive(MANIFEST_TEXT)).unwrap();
     let raw = package::read(&mut archive(RAW_TEXT)).unwrap();
     assert!(parts.check_install(&linux, DIRECT_SIZE, None).is_err());
-    for size in [50 * GB, DIRECT_SIZE - 1, DIRECT_SIZE + 1] {
+    for size in [40 * GB, DIRECT_SIZE - 1, DIRECT_SIZE + 1] {
         assert!(parts.check_install(&raw, size, None).is_err());
     }
     let init = path.join("init_boot_a");
@@ -165,7 +165,7 @@ fn a_missing_init_boot_never_enables_direct_boot_implicitly() {
 #[test]
 fn the_direct_export_is_limited_to_the_exact_userdata_volume() {
     let mut root = area("unixnu.img", HEADER + DIRECT_SIZE);
-    assert_eq!(direct_extents(&root).unwrap().size, 53_687_095_296);
+    assert_eq!(direct_extents(&root).unwrap().size, 42_949_677_056);
     assert_eq!(root.translate_logical_range(DIRECT_SIZE - 1, 1).unwrap(), [((1 << 20) + root.size - 1, 1)]);
     assert!(root.translate_logical_range(DIRECT_SIZE - 1, 2).is_err());
     assert!(direct_extents(&area("unixnu.img", root.size + HEADER)).is_err());
